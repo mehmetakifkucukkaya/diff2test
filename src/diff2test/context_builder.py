@@ -1,8 +1,21 @@
 """Example test discovery and LLM prompt construction."""
 
+import re
 from pathlib import Path, PurePosixPath
 
 from diff2test.models import FileChange
+
+_IGNORED_SCAN_DIRS = frozenset(
+    {".git", ".venv", "venv", "node_modules", "build", "dist", "__pycache__"}
+)
+_TEST_FILE_EXTS: dict[str, tuple[str, ...]] = {
+    "python": (".py",),
+    "dart": (".dart",),
+    "typescript": (".ts", ".tsx"),
+    "javascript": (".js", ".jsx", ".mjs", ".cjs"),
+    "go": (".go",),
+    "rust": (".rs",),
+}
 
 
 def _strip_source_root(posix_path: str, language: str) -> PurePosixPath:
@@ -85,3 +98,80 @@ def resolve_test_path(
         if not (repo_root / alt).exists():
             return alt
         attempt += 1
+
+
+def _is_candidate_test_file(rel_path: Path, language: str) -> bool:
+    parts = rel_path.parts
+    if any(part in _IGNORED_SCAN_DIRS for part in parts):
+        return False
+    name = rel_path.name
+    if language and not name.endswith(_TEST_FILE_EXTS.get(language, ())):
+        return False
+    if language == "python":
+        return name.startswith("test_") or name.endswith("_test.py")
+    if language == "dart":
+        return name.endswith("_test.dart")
+    if language == "go":
+        return name.endswith("_test.go")
+    if language in {"typescript", "javascript"}:
+        return ".test." in name or ".spec." in name
+    if language == "rust":
+        return name.endswith("_test.rs") or "tests" in parts
+    return "test" in parts or "tests" in parts or name.startswith("test_") or "_test." in name
+
+
+def _tokenize(text: str) -> set[str]:
+    return {tok for tok in re.split(r"[^a-zA-Z0-9]+", text.lower()) if tok}
+
+
+def find_example_tests(repo_root: Path, change: FileChange, limit: int = 2) -> list[Path]:
+    """Find up to ``limit`` relevant existing test files (repo-relative) for style cloning."""
+    if limit <= 0 or not repo_root.is_dir():
+        return []
+
+    source_rel = _strip_source_root(change.path.replace("\\", "/"), change.language)
+    source_stem = source_rel.stem.lower()
+    source_dir_parts = set(p.lower() for p in source_rel.parent.parts if p != ".")
+    source_tokens = _tokenize(source_rel.as_posix())
+
+    scored: list[tuple[float, str, Path]] = []
+    for abs_path in repo_root.rglob("*"):
+        if not abs_path.is_file():
+            continue
+        rel_path = abs_path.relative_to(repo_root)
+        if not _is_candidate_test_file(rel_path, change.language):
+            continue
+
+        posix = rel_path.as_posix()
+        stem_lower = rel_path.stem.lower()
+        score = 0.0
+
+        if stem_lower in {f"test_{source_stem}", f"{source_stem}_test", f"{source_stem}.test"}:
+            score += 100.0
+        if source_dir_parts and source_dir_parts.issubset(
+            {p.lower() for p in rel_path.parent.parts}
+        ):
+            score += 40.0
+        overlap = len(source_tokens & _tokenize(posix))
+        score += overlap * 15.0
+
+        try:
+            mtime = abs_path.stat().st_mtime
+        except OSError:
+            mtime = 0.0
+        # Small recency bonus in [0, 1) so ties favor recently touched tests
+        score += min(mtime / 1e13, 0.999)
+
+        scored.append((score, posix, rel_path))
+
+    scored.sort(key=lambda item: (-item[0], item[1]))
+    return [item[2] for item in scored[:limit]]
+
+
+def read_truncated(path: Path, max_lines: int = 200) -> str:
+    """Read up to ``max_lines`` lines from ``path`` with a truncation marker if needed."""
+    text = path.read_text(encoding="utf-8", errors="replace")
+    lines = text.splitlines()
+    if len(lines) <= max_lines:
+        return text
+    return "\n".join(lines[:max_lines]) + "\n... [truncated]"
