@@ -159,7 +159,7 @@ PROVIDER_PRESETS: dict[str, ProviderPreset] = {
     "deepseek": ProviderPreset(
         base_url="https://api.deepseek.com/v1",
         api_key_env="DEEPSEEK_API_KEY",
-        default_model="deepseek-coder",
+        default_model="deepseek-chat",
     ),
     "ollama": ProviderPreset(
         base_url="http://localhost:11434/v1",

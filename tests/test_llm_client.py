@@ -141,7 +141,7 @@ def test_openai_compatible_client_raises_on_401_500_and_malformed() -> None:
         ("github", "GITHUB_TOKEN", "https://models.github.ai/inference", "openai/gpt-4o-mini"),
         ("openai", "OPENAI_API_KEY", "https://api.openai.com/v1", "gpt-4o-mini"),
         ("groq", "GROQ_API_KEY", "https://api.groq.com/openai/v1", "llama-3.3-70b-versatile"),
-        ("deepseek", "DEEPSEEK_API_KEY", "https://api.deepseek.com/v1", "deepseek-coder"),
+        ("deepseek", "DEEPSEEK_API_KEY", "https://api.deepseek.com/v1", "deepseek-chat"),
         (
             "gemini",
             "GEMINI_API_KEY",
