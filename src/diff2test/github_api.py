@@ -278,3 +278,31 @@ def commit_and_push(
 
     logger.info("Committed %d passing test file(s).", len(passing_paths))
     return passing_paths
+
+
+def publish_pr_results(
+    repo_root: Path,
+    pr: PRContext,
+    results: list[GenerationResult],
+    *,
+    mode: str = "comment",
+    client: GitHubRestClient | None = None,
+) -> str:
+    """Publish results to a PR (``'comment'`` or ``'commit'``), falling back on forks."""
+    effective_mode = mode
+    if effective_mode == "commit" and pr.is_fork:
+        logger.warning(
+            "PR #%d is from a fork (%s); falling back from 'commit' to 'comment' mode.",
+            pr.pr_number,
+            pr.head_repo,
+        )
+        effective_mode = "comment"
+
+    if effective_mode == "commit":
+        committed = commit_and_push(repo_root, results, branch=pr.head_ref or None)
+        if committed:
+            return "commit"
+        return "comment" if post_or_update_comment(pr, results, client=client) else "noop"
+
+    post_or_update_comment(pr, results, client=client)
+    return "comment"

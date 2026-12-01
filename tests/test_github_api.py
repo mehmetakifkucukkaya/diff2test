@@ -1,6 +1,7 @@
 """Unit tests for GitHub REST client, comment upsert, and fork fallback."""
 
 import json
+from pathlib import Path
 
 import httpx
 import pytest
@@ -95,3 +96,50 @@ def test_post_or_update_comment_upserts_single_comment() -> None:
     updated = post_or_update_comment(pr, results, client=client)
     assert updated["id"] == 99
     assert len(stored) == 1
+
+
+def test_publish_pr_results_falls_back_to_comment_on_fork_pr(
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import logging
+
+    from diff2test.github_api import publish_pr_results
+    from diff2test.models import GenerationResult, PRContext
+
+    fork_pr = PRContext(
+        repo="owner/repo",
+        pr_number=12,
+        base_ref="main",
+        base_sha="a",
+        head_ref="feat/fork",
+        head_sha="b",
+        head_repo="contributor/repo",
+        actor="contributor",
+        token="tok",
+    )
+
+    called_commit = False
+
+    def _fail_if_commit(*_args, **_kwargs):
+        nonlocal called_commit
+        called_commit = True
+        return []
+
+    monkeypatch.setattr("diff2test.github_api.commit_and_push", _fail_if_commit)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET":
+            return httpx.Response(200, json=[])
+        return httpx.Response(201, json={"id": 1, "body": "ok"})
+
+    client = GitHubRestClient(token="tok", transport=httpx.MockTransport(handler))
+    results = [GenerationResult("src/a.py", "tests/test_a.py", True, final_code="pass")]
+
+    with caplog.at_level(logging.WARNING):
+        used_mode = publish_pr_results(tmp_path, fork_pr, results, mode="commit", client=client)
+
+    assert used_mode == "comment"
+    assert called_commit is False
+    assert "fork" in caplog.text.lower()
