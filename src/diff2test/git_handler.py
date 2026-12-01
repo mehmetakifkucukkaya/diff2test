@@ -1,7 +1,13 @@
 """Git diff retrieval, parsing, and change filtering."""
 
+import re
 import subprocess
 from pathlib import Path
+
+from diff2test.models import FileChange, Hunk
+
+_DIFF_HEADER_RE = re.compile(r"^diff --git a/(.+?) b/(.+)$")
+_HUNK_HEADER_RE = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 
 
 class GitError(RuntimeError):
@@ -44,3 +50,83 @@ def get_diff(repo_root: Path, base: str, head: str = "HEAD") -> str:
         repo_root,
         ["diff", "--unified=3", "--no-color", "--find-renames", f"{merge_base}..{head}"],
     )
+
+
+def _normalize_diff_path(raw_path: str) -> str:
+    return raw_path.strip().strip('"').replace("\\", "/")
+
+
+def parse_diff(diff_text: str) -> list[FileChange]:
+    """Parse a unified ``git diff`` string into ``FileChange`` records."""
+    if not diff_text.strip():
+        return []
+
+    changes: list[FileChange] = []
+    sections = re.split(r"(?=^diff --git )", diff_text, flags=re.MULTILINE)
+
+    for section in sections:
+        section = section.strip("\r\n")
+        if not section.startswith("diff --git "):
+            continue
+
+        lines = section.splitlines()
+        header_match = _DIFF_HEADER_RE.match(lines[0])
+        if not header_match:
+            continue
+
+        path = _normalize_diff_path(header_match.group(2))
+        status = "M"
+        is_deleted = False
+        is_binary = False
+        hunks: list[Hunk] = []
+
+        current_hunk_meta: tuple[int, int, int, int] | None = None
+        current_added: list[tuple[int, str]] = []
+        new_line_no = 0
+
+        for line in lines[1:]:
+            if current_hunk_meta is None:
+                if line.startswith("new file mode "):
+                    status = "A"
+                elif line.startswith("deleted file mode ") or line == "+++ /dev/null":
+                    is_deleted = True
+                elif line.startswith(("rename from ", "rename to ")):
+                    status = "R"
+                elif line.startswith("Binary files ") or line == "GIT binary patch":
+                    is_binary = True
+                elif line.startswith("+++ b/"):
+                    path = _normalize_diff_path(line[6:])
+
+            hunk_match = _HUNK_HEADER_RE.match(line)
+            if hunk_match:
+                if current_hunk_meta is not None:
+                    hunks.append(Hunk(*current_hunk_meta, added_lines=tuple(current_added)))
+                old_start = int(hunk_match.group(1))
+                old_len = int(hunk_match.group(2) or "1")
+                new_start = int(hunk_match.group(3))
+                new_len = int(hunk_match.group(4) or "1")
+                current_hunk_meta = (old_start, old_len, new_start, new_len)
+                current_added = []
+                new_line_no = new_start
+                continue
+
+            if current_hunk_meta is None:
+                continue
+
+            if line.startswith("+") and not line.startswith("+++"):
+                current_added.append((new_line_no, line[1:]))
+                new_line_no += 1
+            elif line.startswith("-") and not line.startswith("---"):
+                continue
+            elif line.startswith(" "):
+                new_line_no += 1
+
+        if current_hunk_meta is not None:
+            hunks.append(Hunk(*current_hunk_meta, added_lines=tuple(current_added)))
+
+        if is_deleted or is_binary:
+            continue
+
+        changes.append(FileChange(path=path, status=status, hunks=tuple(hunks)))
+
+    return changes

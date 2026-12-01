@@ -1,0 +1,38 @@
+"""Unit tests for unified diff parsing."""
+
+from pathlib import Path
+
+from diff2test.git_handler import parse_diff
+
+FIXTURE_PATH = Path(__file__).parent / "fixtures" / "diffs" / "sample.diff"
+
+
+def test_parse_diff_empty_returns_empty_list() -> None:
+    assert parse_diff("") == []
+    assert parse_diff("   \n\t  ") == []
+
+
+def test_parse_diff_extracts_added_modified_renamed_and_skips_deleted_binary() -> None:
+    diff_text = FIXTURE_PATH.read_text(encoding="utf-8")
+    changes = parse_diff(diff_text)
+
+    assert [c.path for c in changes] == ["src/calc.py", "src/new_mod.py", "src/new_name.py"]
+    assert [c.status for c in changes] == ["M", "A", "R"]
+
+    calc_hunk = changes[0].hunks[0]
+    assert (calc_hunk.new_start, calc_hunk.new_len) == (1, 6)
+    assert calc_hunk.added_lines == (
+        (3, ""),
+        (4, ""),
+        (5, "def sub(a: int, b: int) -> int:"),
+        (6, "    return a - b"),
+    )
+
+    new_mod_hunk = changes[1].hunks[0]
+    assert new_mod_hunk.added_lines == (
+        (1, "def greet() -> str:"),
+        (2, '    return "hello"'),
+    )
+
+    renamed_hunk = changes[2].hunks[0]
+    assert renamed_hunk.added_lines == ((2, "    # updated"),)
