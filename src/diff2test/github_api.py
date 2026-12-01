@@ -4,7 +4,7 @@ import json
 import logging
 import os
 import subprocess
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -18,6 +18,33 @@ COMMENT_MARKER = "<!-- diff2test-report -->"
 GENERATED_BY_TRAILER = "Generated-By: diff2test"
 BOT_NAME = "github-actions[bot]"
 BOT_EMAIL = "41898282+github-actions[bot]@users.noreply.github.com"
+DEFAULT_BOT_ACTORS: tuple[str, ...] = (BOT_NAME, "diff2test[bot]")
+
+
+def is_bot_actor(
+    actor: str,
+    *,
+    bot_actors: Iterable[str] = DEFAULT_BOT_ACTORS,
+) -> bool:
+    """Return True when ``actor`` matches a known or configured bot actor."""
+    normalized = actor.strip().lower()
+    if not normalized:
+        return False
+    return any(normalized == bot.strip().lower() for bot in bot_actors if bot.strip())
+
+
+def should_skip(
+    *,
+    actor: str | None = None,
+    environ: Mapping[str, str] | None = None,
+    bot_actors: Iterable[str] = DEFAULT_BOT_ACTORS,
+) -> tuple[bool, str]:
+    """Return ``(True, reason)`` if the current CI run should be skipped to prevent loops."""
+    env = os.environ if environ is None else environ
+    effective_actor = (env.get("GITHUB_ACTOR", "") if actor is None else actor).strip()
+    if is_bot_actor(effective_actor, bot_actors=bot_actors):
+        return (True, f"Skipped: triggered by bot actor '{effective_actor}'.")
+    return (False, "")
 
 
 class GitHubAPIError(RuntimeError):
