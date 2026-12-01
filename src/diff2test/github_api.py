@@ -8,7 +8,9 @@ from typing import Any
 
 import httpx
 
-from diff2test.models import PRContext
+from diff2test.models import GenerationResult, PRContext
+
+COMMENT_MARKER = "<!-- diff2test-report -->"
 
 
 class GitHubAPIError(RuntimeError):
@@ -138,3 +140,68 @@ class GitHubRestClient:
             json_body={"body": body},
         )
         return dict(data)
+
+
+def render_pr_comment(results: list[GenerationResult]) -> str:
+    """Render a Markdown PR comment summarizing test generation results."""
+    lines = [
+        COMMENT_MARKER,
+        "## diff2test Report",
+        "",
+        "| Source | Test | Status | Attempts |",
+        "|---|---|---|---|",
+    ]
+    for res in results:
+        status = "PASS" if res.success else "FAIL"
+        lines.append(
+            f"| `{res.source_path}` | `{res.test_path}` | {status} | {len(res.attempts)} |"
+        )
+
+    passed = [r for r in results if r.success and r.final_code]
+    if passed:
+        lines.append("")
+        lines.append("### Generated Tests")
+        for res in passed:
+            lines.extend(
+                [
+                    "",
+                    f"<details><summary><code>{res.test_path}</code></summary>",
+                    "",
+                    "```",
+                    res.final_code.strip() if res.final_code else "",
+                    "```",
+                    "",
+                    "</details>",
+                ]
+            )
+
+    failed = [r for r in results if not r.success]
+    if failed:
+        lines.append("")
+        lines.append("### Failures")
+        for res in failed:
+            last = res.attempts[-1] if res.attempts else None
+            detail = (
+                ", ".join(last.guard_violations)
+                if last and last.guard_violations
+                else (last.output.splitlines()[-1] if last and last.output else "no output")
+            )
+            lines.append(f"- `{res.source_path}`: {detail}")
+
+    return "\n".join(lines) + "\n"
+
+
+def post_or_update_comment(
+    pr: PRContext,
+    results: list[GenerationResult],
+    *,
+    client: GitHubRestClient | None = None,
+) -> dict[str, Any]:
+    """Create or update the single diff2test report comment on ``pr``."""
+    api = client or GitHubRestClient(token=pr.token, api_url=pr.api_url)
+    body = render_pr_comment(results)
+    existing = api.list_issue_comments(pr.repo, pr.pr_number)
+    for comment in existing:
+        if COMMENT_MARKER in str(comment.get("body") or ""):
+            return api.update_issue_comment(pr.repo, int(comment["id"]), body)
+    return api.create_issue_comment(pr.repo, pr.pr_number, body)
