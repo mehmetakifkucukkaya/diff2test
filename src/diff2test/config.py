@@ -1,6 +1,8 @@
 """Configuration loading and test framework auto-detection."""
 
 import logging
+import os
+from collections.abc import Mapping
 from dataclasses import fields
 from pathlib import Path
 from typing import Any
@@ -101,3 +103,67 @@ def load_yaml_config(repo_root: Path) -> dict[str, Any]:
         )
 
     return _validate_config_values(data, source=CONFIG_FILENAME)
+
+
+_ENV_MAP: tuple[tuple[str, str], ...] = (
+    ("DIFF2TEST_TEST_COMMAND", "test_command"),
+    ("DIFF2TEST_FRAMEWORK", "framework"),
+    ("DIFF2TEST_PROFILE", "profile"),
+    ("DIFF2TEST_PROVIDER", "provider"),
+    ("DIFF2TEST_MODEL", "model"),
+    ("DIFF2TEST_BASE_REF", "base_ref"),
+    ("DIFF2TEST_MAX_FILES", "max_files"),
+    ("DIFF2TEST_MAX_DIFF_LINES", "max_diff_lines"),
+    ("DIFF2TEST_MAX_RETRIES", "max_retries"),
+    ("DIFF2TEST_TEST_TIMEOUT_SEC", "test_timeout_sec"),
+    ("DIFF2TEST_EXCLUDE", "exclude"),
+    ("DIFF2TEST_EXTRA_INSTRUCTIONS", "extra_instructions"),
+    ("DIFF2TEST_OUTPUT_MODE", "output_mode"),
+)
+
+
+def load_env_config(environ: Mapping[str, str] | None = None) -> dict[str, Any]:
+    """Read and validate ``DIFF2TEST_*`` environment variables."""
+    env = os.environ if environ is None else environ
+    raw: dict[str, Any] = {}
+    for env_key, field_name in _ENV_MAP:
+        value = env.get(env_key)
+        if value is None or value == "":
+            continue
+        if field_name in _POSITIVE_INT_FIELDS:
+            try:
+                raw[field_name] = int(value)
+            except ValueError as exc:
+                raise ConfigError(
+                    f"Environment variable {env_key} must be an integer, got {value!r}."
+                ) from exc
+        elif field_name == "exclude":
+            raw[field_name] = [part.strip() for part in value.split(",") if part.strip()]
+        else:
+            raw[field_name] = value
+
+    return _validate_config_values(raw, source="environment")
+
+
+def load_config(
+    repo_root: Path,
+    overrides: dict[str, Any] | None = None,
+    environ: Mapping[str, str] | None = None,
+) -> Config:
+    """Merge config layers: overrides > env > .diff2test.yml > auto-detect > defaults."""
+    merged: dict[str, Any] = {}
+
+    detected = detect_framework(repo_root)
+    if detected is not None:
+        framework, test_command = detected
+        merged["framework"] = framework
+        merged["test_command"] = test_command
+
+    merged.update(load_yaml_config(repo_root))
+    merged.update(load_env_config(environ))
+
+    if overrides:
+        validated_overrides = _validate_config_values(overrides, source="CLI overrides")
+        merged.update(validated_overrides)
+
+    return Config(**merged)
