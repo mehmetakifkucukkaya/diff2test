@@ -1,7 +1,9 @@
 """Multi-provider LLM client abstraction."""
 
+import os
 import time
 from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from typing import Any, Protocol, runtime_checkable
 
 import httpx
@@ -110,6 +112,51 @@ class OpenAICompatibleClient:
         raise LLMError(f"LLM request failed: {last_error}")
 
 
+@dataclass(frozen=True)
+class ProviderPreset:
+    """Default endpoint, env var, and model for a built-in provider."""
+
+    base_url: str
+    api_key_env: str | None
+    default_model: str
+    requires_api_key: bool = True
+
+
+PROVIDER_PRESETS: dict[str, ProviderPreset] = {
+    "github": ProviderPreset(
+        base_url="https://models.github.ai/inference",
+        api_key_env="GITHUB_TOKEN",
+        default_model="openai/gpt-4o-mini",
+    ),
+    "openai": ProviderPreset(
+        base_url="https://api.openai.com/v1",
+        api_key_env="OPENAI_API_KEY",
+        default_model="gpt-4o-mini",
+    ),
+    "groq": ProviderPreset(
+        base_url="https://api.groq.com/openai/v1",
+        api_key_env="GROQ_API_KEY",
+        default_model="llama-3.3-70b-versatile",
+    ),
+    "deepseek": ProviderPreset(
+        base_url="https://api.deepseek.com/v1",
+        api_key_env="DEEPSEEK_API_KEY",
+        default_model="deepseek-coder",
+    ),
+    "ollama": ProviderPreset(
+        base_url="http://localhost:11434/v1",
+        api_key_env=None,
+        default_model="qwen2.5-coder:7b",
+        requires_api_key=False,
+    ),
+    "gemini": ProviderPreset(
+        base_url="https://generativelanguage.googleapis.com/v1beta/openai",
+        api_key_env="GEMINI_API_KEY",
+        default_model="gemini-2.5-flash",
+    ),
+}
+
+
 def create_client(
     cfg: Config,
     *,
@@ -118,5 +165,37 @@ def create_client(
     environ: Mapping[str, str] | None = None,
 ) -> LLMClient:
     """Create an ``LLMClient`` configured for ``cfg.provider``."""
-    _ = (api_key, base_url, environ)
-    raise LLMError(f"Unsupported LLM provider: {cfg.provider!r}.")
+    env = os.environ if environ is None else environ
+    provider = cfg.provider.lower()
+
+    if provider == "openai-compatible":
+        resolved_url = base_url or env.get("DIFF2TEST_BASE_URL", "")
+        if not resolved_url:
+            raise LLMError("Provider 'openai-compatible' requires base_url or DIFF2TEST_BASE_URL.")
+        resolved_key = api_key or env.get("DIFF2TEST_API_KEY") or None
+        resolved_model = cfg.model or "gpt-4o-mini"
+        return OpenAICompatibleClient(
+            base_url=resolved_url,
+            model=resolved_model,
+            api_key=resolved_key,
+        )
+
+    preset = PROVIDER_PRESETS.get(provider)
+    if preset is None:
+        raise LLMError(f"Unsupported LLM provider: {cfg.provider!r}.")
+
+    resolved_key = api_key or env.get("DIFF2TEST_API_KEY") or None
+    if not resolved_key and preset.api_key_env:
+        resolved_key = env.get(preset.api_key_env) or None
+
+    if preset.requires_api_key and not resolved_key:
+        env_hint = preset.api_key_env or "DIFF2TEST_API_KEY"
+        raise LLMError(
+            f"Missing API key for provider {provider!r}; set {env_hint} or DIFF2TEST_API_KEY."
+        )
+
+    return OpenAICompatibleClient(
+        base_url=base_url or preset.base_url,
+        model=cfg.model or preset.default_model,
+        api_key=resolved_key,
+    )

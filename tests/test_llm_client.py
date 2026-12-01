@@ -133,3 +133,46 @@ def test_openai_compatible_client_raises_on_401_500_and_malformed() -> None:
     )
     with pytest.raises(LLMError, match="Malformed"):
         c_bad.complete(msg)
+
+
+@pytest.mark.parametrize(
+    ("provider", "env_key", "expected_url", "expected_model"),
+    [
+        ("github", "GITHUB_TOKEN", "https://models.github.ai/inference", "openai/gpt-4o-mini"),
+        ("openai", "OPENAI_API_KEY", "https://api.openai.com/v1", "gpt-4o-mini"),
+        ("groq", "GROQ_API_KEY", "https://api.groq.com/openai/v1", "llama-3.3-70b-versatile"),
+        ("deepseek", "DEEPSEEK_API_KEY", "https://api.deepseek.com/v1", "deepseek-coder"),
+        (
+            "gemini",
+            "GEMINI_API_KEY",
+            "https://generativelanguage.googleapis.com/v1beta/openai",
+            "gemini-2.5-flash",
+        ),
+    ],
+)
+def test_create_client_presets(
+    provider: str,
+    env_key: str,
+    expected_url: str,
+    expected_model: str,
+) -> None:
+    from diff2test.llm_client import OpenAICompatibleClient
+
+    client = create_client(Config(provider=provider), environ={env_key: "tok-123"})
+    assert isinstance(client, OpenAICompatibleClient)
+    assert client.base_url == expected_url
+    assert client.model == expected_model
+    assert client.api_key == "tok-123"
+
+
+def test_create_client_ollama_requires_no_key_and_missing_key_raises() -> None:
+    from diff2test.llm_client import OpenAICompatibleClient
+
+    ollama = create_client(Config(provider="ollama", model="qwen2.5-coder:14b"), environ={})
+    assert isinstance(ollama, OpenAICompatibleClient)
+    assert ollama.base_url == "http://localhost:11434/v1"
+    assert ollama.model == "qwen2.5-coder:14b"
+    assert ollama.api_key is None
+
+    with pytest.raises(LLMError, match="GITHUB_TOKEN"):
+        create_client(Config(provider="github"), environ={})
