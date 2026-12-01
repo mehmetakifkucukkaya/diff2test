@@ -83,3 +83,24 @@ class GenerationResult:
     success: bool
     attempts: list[Attempt] = field(default_factory=list)
     final_code: str | None = None
+
+
+@dataclass(frozen=True)
+class PRContext:
+    """Pull request metadata loaded from the GitHub Actions environment."""
+
+    repo: str
+    pr_number: int
+    base_ref: str
+    base_sha: str
+    head_ref: str
+    head_sha: str
+    head_repo: str
+    actor: str
+    token: str
+    api_url: str = "https://api.github.com"
+
+    @property
+    def is_fork(self) -> bool:
+        """Return True when the PR head comes from a fork repository."""
+        return bool(self.head_repo and self.head_repo != self.repo)
