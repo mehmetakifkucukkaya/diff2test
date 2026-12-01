@@ -15,6 +15,50 @@ logger = logging.getLogger(__name__)
 
 CONFIG_FILENAME = ".diff2test.yml"
 VALID_OUTPUT_MODES = frozenset({"local", "commit", "comment"})
+
+DEFAULT_EXCLUDES: tuple[str, ...] = (
+    # Lockfiles
+    "*.lock",
+    "package-lock.json",
+    "pnpm-lock.yaml",
+    "yarn.lock",
+    "pubspec.lock",
+    "poetry.lock",
+    "uv.lock",
+    "Cargo.lock",
+    "go.sum",
+    # Database migrations
+    "migrations/**",
+    "**/migrations/**",
+    # Generated files
+    "*.g.dart",
+    "*.freezed.dart",
+    "*.pb.go",
+    "*_pb2.py",
+    "*.min.js",
+    # Build, cache, and dependency directories
+    "dist/**",
+    "build/**",
+    ".venv/**",
+    "node_modules/**",
+    # Existing test files and directories
+    "test/**",
+    "tests/**",
+    "**/test/**",
+    "**/tests/**",
+    "*_test.*",
+    "test_*.py",
+    "*.test.*",
+    "*.spec.*",
+    # Documentation and configuration files
+    "*.md",
+    "*.yml",
+    "*.yaml",
+    "*.toml",
+    "*.json",
+    "*.ini",
+    "*.cfg",
+)
 _POSITIVE_INT_FIELDS = frozenset({"max_files", "max_diff_lines", "max_retries", "test_timeout_sec"})
 _STRING_FIELDS = frozenset(
     {"test_command", "framework", "profile", "provider", "model", "base_ref", "extra_instructions"}
