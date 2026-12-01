@@ -1,0 +1,86 @@
+name: Action Self-Test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  action-self-test:
+    name: Action Self-Test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout diff2test
+        uses: actions/checkout@v4
+
+      - name: Set up Python and pytest for fixture repo
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install pytest
+        run: python -m pip install --quiet pytest
+
+      - name: Create fixture repository and PR event payload
+        run: |
+          mkdir -p /tmp/fixture-repo/src
+          cd /tmp/fixture-repo
+          git init -b main
+          git config user.name "Fixture User"
+          git config user.email "fixture@example.com"
+          printf "[project]\nname = 'fixture'\n" > pyproject.toml
+          printf "" > src/__init__.py
+          git add .
+          git commit -m "initial"
+
+          git checkout -b feat/calc
+          cat <<'EOF' > src/calc.py
+          def add(a: int, b: int) -> int:
+              return a + b
+          EOF
+          git add src/calc.py
+          git commit -m "feat: add calc.add"
+
+          cat <<'EOF' > /tmp/event.json
+          {
+            "action": "synchronize",
+            "number": 1,
+            "pull_request": {
+              "number": 1,
+              "base": {"ref": "main", "sha": "base123"},
+              "head": {
+                "ref": "feat/calc",
+                "sha": "head456",
+                "repo": {"full_name": "owner/fixture"}
+              }
+            }
+          }
+          EOF
+
+      - id: diff2test
+        name: Run diff2test composite action
+        uses: ./
+        with:
+          working-directory: /tmp/fixture-repo
+          mode: comment
+          test-command: "python -m pytest {test_path} -q"
+          fail-on-error: "true"
+        env:
+          GITHUB_EVENT_PATH: /tmp/event.json
+          GITHUB_REPOSITORY: owner/fixture
+          GITHUB_ACTOR: developer
+          DIFF2TEST_SKIP_GITHUB_API: "1"
+          DIFF2TEST_FAKE_LLM_RESPONSE: |
+            ```python
+            from src.calc import add
+
+
+            def test_add():
+                assert add(2, 3) == 5
+            ```
+
+      - name: Verify action outputs and report
+        run: |
+          test "${{ steps.diff2test.outputs.generated-count }}" = "1"
+          test "${{ steps.diff2test.outputs.failed-count }}" = "0"
+          test -f "${{ steps.diff2test.outputs.report-path }}"
