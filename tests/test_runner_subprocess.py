@@ -1,0 +1,51 @@
+"""Unit tests for subprocess test runner."""
+
+import sys
+from pathlib import Path
+
+import pytest
+
+from diff2test.models import Config
+from diff2test.runner import RunnerError, run_tests
+
+
+def _py_exe() -> str:
+    return f'"{Path(sys.executable).as_posix()}"'
+
+
+def test_run_tests_passing_and_failing_with_ansi_stripping(tmp_path: Path) -> None:
+    test_file = tmp_path / "tests" / "sample.py"
+    test_file.parent.mkdir(parents=True)
+    test_file.write_text("print('\\x1b[32mPASS\\x1b[0m')\n", encoding="utf-8")
+
+    cfg_ok = Config(test_command=f"{_py_exe()} {{test_path}}")
+    code, out = run_tests(tmp_path, Path("tests/sample.py"), cfg_ok)
+    assert code == 0
+    assert out == "PASS"
+
+    test_file.write_text(
+        "import sys; print('boom', file=sys.stderr); sys.exit(1)\n", encoding="utf-8"
+    )
+    code_fail, out_fail = run_tests(tmp_path, Path("tests/sample.py"), cfg_ok)
+    assert code_fail == 1
+    assert "boom" in out_fail
+
+
+def test_run_tests_timeout_and_missing_executable(tmp_path: Path) -> None:
+    cfg_timeout = Config(
+        test_command=f'{_py_exe()} -c "import time; time.sleep(5)"',
+        test_timeout_sec=1,
+    )
+    code_to, out_to = run_tests(tmp_path, None, cfg_timeout)
+    assert code_to == 124
+    assert "timed out" in out_to
+
+    cfg_missing = Config(test_command="nonexistent_test_runner_xyz {test_path}")
+    code_nf, out_nf = run_tests(tmp_path, Path("tests/a.py"), cfg_missing)
+    assert code_nf == 127
+    assert "not found" in out_nf
+
+
+def test_run_tests_without_command_raises_runner_error(tmp_path: Path) -> None:
+    with pytest.raises(RunnerError, match="No test_command"):
+        run_tests(tmp_path, None, Config())
