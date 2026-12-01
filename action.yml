@@ -70,6 +70,62 @@ outputs:
 runs:
   using: composite
   steps:
-    - id: run-diff2test
+    - name: Set up Python for diff2test
+      uses: actions/setup-python@v5
+      with:
+        python-version: ${{ inputs.python-version }}
+
+    - name: Ensure PR base branch is fetched
       shell: bash
-      run: echo "diff2test action definition"
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        BASE_REF: ${{ github.event.pull_request.base.ref }}
+      run: |
+        if [ -n "$BASE_REF" ] && ! git rev-parse --verify --quiet "origin/${BASE_REF}" >/dev/null; then
+          git fetch --no-tags origin "${BASE_REF}" || true
+        fi
+
+    - name: Install diff2test
+      shell: bash
+      env:
+        INPUT_VERSION: ${{ inputs.version }}
+      run: |
+        if [ -n "$INPUT_VERSION" ]; then
+          python -m pip install --quiet "diff-to-test==${INPUT_VERSION}"
+        else
+          python -m pip install --quiet "${GITHUB_ACTION_PATH}"
+        fi
+
+    - id: run-diff2test
+      name: Run diff2test CI
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        GITHUB_TOKEN: ${{ inputs.github-token }}
+        DIFF2TEST_API_KEY: ${{ inputs.api-key }}
+        INPUT_MODE: ${{ inputs.mode }}
+        INPUT_PROVIDER: ${{ inputs.provider }}
+        INPUT_MODEL: ${{ inputs.model }}
+        INPUT_TEST_COMMAND: ${{ inputs.test-command }}
+        INPUT_MAX_FILES: ${{ inputs.max-files }}
+        INPUT_MAX_RETRIES: ${{ inputs.max-retries }}
+        INPUT_FAIL_ON_ERROR: ${{ inputs.fail-on-error }}
+      run: |
+        args=(
+          ci
+          --mode "$INPUT_MODE"
+          --provider "$INPUT_PROVIDER"
+          --max-files "$INPUT_MAX_FILES"
+          --max-retries "$INPUT_MAX_RETRIES"
+          --report-path "diff2test-report.json"
+        )
+        if [ -n "$INPUT_MODEL" ]; then
+          args+=(--model "$INPUT_MODEL")
+        fi
+        if [ -n "$INPUT_TEST_COMMAND" ]; then
+          args+=(--test-command "$INPUT_TEST_COMMAND")
+        fi
+        if [ "$INPUT_FAIL_ON_ERROR" = "true" ]; then
+          args+=(--fail-on-error)
+        fi
+        diff2test "${args[@]}"
