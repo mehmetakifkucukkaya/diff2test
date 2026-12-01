@@ -1,11 +1,13 @@
 """Subprocess test runner, guards, and self-healing retry loop."""
 
 import ast
+import json
 import logging
 import re
 import shlex
 import subprocess
 from pathlib import Path
+from typing import Any
 
 from diff2test.context_builder import build_fix_prompt, build_generation_prompt
 from diff2test.llm_client import LLMClient, extract_code
@@ -326,3 +328,45 @@ def generate_with_healing(
         attempts=attempts,
         final_code=None,
     )
+
+
+def serialize_results(results: list[GenerationResult]) -> dict[str, Any]:
+    """Convert ``GenerationResult`` objects into a JSON-serializable summary dictionary."""
+    generated_count = sum(1 for r in results if r.success)
+    failed_count = len(results) - generated_count
+    return {
+        "total": len(results),
+        "generated_count": generated_count,
+        "failed_count": failed_count,
+        "results": [
+            {
+                "source_path": r.source_path,
+                "test_path": r.test_path,
+                "success": r.success,
+                "final_code": r.final_code,
+                "attempts": [
+                    {
+                        "number": a.number,
+                        "exit_code": a.exit_code,
+                        "output": a.output,
+                        "guard_violations": list(a.guard_violations),
+                    }
+                    for a in r.attempts
+                ],
+            }
+            for r in results
+        ],
+    }
+
+
+def write_report(
+    repo_root: Path,
+    results: list[GenerationResult],
+    report_path: Path | None = None,
+) -> Path:
+    """Write structured JSON run report to ``.diff2test/report.json`` (or ``report_path``)."""
+    target = report_path or (repo_root / ".diff2test" / "report.json")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    payload = serialize_results(results)
+    target.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8", newline="\n")
+    return target
