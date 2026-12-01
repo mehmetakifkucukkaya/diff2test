@@ -1,0 +1,37 @@
+name: diff2test
+
+on:
+  pull_request:
+    types: [opened, synchronize]
+
+permissions:
+  contents: read
+  pull-requests: write
+  models: read
+
+jobs:
+  generate-tests:
+    name: Generate Unit Tests
+    runs-on: ubuntu-latest
+    if: startsWith(github.head_ref, 'feat/') && github.actor != 'github-actions[bot]'
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install project and test dependencies
+        run: python -m pip install --quiet -e ".[dev]"
+
+      - name: Run diff2test
+        uses: ./
+        with:
+          mode: comment
+          provider: github
+          test-command: "python -m pytest {test_path} -q"
+          fail-on-error: "false"
