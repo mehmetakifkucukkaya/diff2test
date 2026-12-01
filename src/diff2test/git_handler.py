@@ -1,5 +1,6 @@
 """Git diff retrieval, parsing, and change filtering."""
 
+import contextlib
 import fnmatch
 import logging
 import re
@@ -62,9 +63,42 @@ def get_repo_root(path: Path) -> Path:
     return Path(out.strip())
 
 
+def _try_fetch_for_merge_base(repo_root: Path, base: str) -> None:
+    """Best-effort fetch to unshallow or retrieve ``base`` for merge-base resolution."""
+    with contextlib.suppress(GitError):
+        is_shallow = _run_git(repo_root, ["rev-parse", "--is-shallow-repository"]).strip()
+        if is_shallow == "true":
+            _run_git(repo_root, ["fetch", "--no-tags", "--unshallow"])
+
+    branch = base[len("origin/") :] if base.startswith("origin/") else base
+    if branch:
+        with contextlib.suppress(GitError):
+            _run_git(
+                repo_root,
+                ["fetch", "--no-tags", "origin", f"{branch}:refs/remotes/origin/{branch}"],
+            )
+
+
 def get_merge_base(repo_root: Path, base: str, head: str = "HEAD") -> str:
     """Return the merge-base commit SHA between ``base`` and ``head``."""
-    return _run_git(repo_root, ["merge-base", base, head]).strip()
+    try:
+        return _run_git(repo_root, ["merge-base", base, head]).strip()
+    except GitError as first_exc:
+        _try_fetch_for_merge_base(repo_root, base)
+        try:
+            return _run_git(repo_root, ["merge-base", base, head]).strip()
+        except GitError:
+            try:
+                fallback = _run_git(repo_root, ["rev-parse", "--verify", base]).strip()
+            except GitError:
+                raise first_exc from None
+            logger.warning(
+                "Could not compute merge-base for %s..%s; falling back to %s.",
+                base,
+                head,
+                fallback,
+            )
+            return fallback
 
 
 def get_diff(repo_root: Path, base: str, head: str = "HEAD") -> str:

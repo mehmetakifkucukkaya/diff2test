@@ -35,6 +35,8 @@ permissions:
   models: read          # Call GitHub Models inference API
 ```
 
+> **Tip:** Use `fetch-depth: 0` with `actions/checkout@v4` for the fastest merge-base diffing. If `fetch-depth: 1` (shallow clone) is used, `diff2test` automatically fetches the base branch as a fallback.
+
 ## License
 
 MIT — see [LICENSE](LICENSE).

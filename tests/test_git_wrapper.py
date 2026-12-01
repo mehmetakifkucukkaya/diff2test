@@ -63,3 +63,41 @@ def test_get_diff_with_invalid_ref_raises_git_error(tmp_path: Path) -> None:
     repo = _init_repo(tmp_path)
     with pytest.raises(GitError):
         get_diff(repo, "nonexistent-branch", "HEAD")
+
+
+def test_get_merge_base_and_diff_handle_shallow_clone(tmp_path: Path) -> None:
+    remote = tmp_path / "remote.git"
+    _git(tmp_path, "init", "--bare", str(remote))
+
+    seed = tmp_path / "seed"
+    seed.mkdir()
+    _git(seed, "init", "-b", "main")
+    _git(seed, "config", "user.name", "Test User")
+    _git(seed, "config", "user.email", "test@example.com")
+    (seed / "app.py").write_text("def a() -> int:\n    return 1\n", encoding="utf-8")
+    _git(seed, "add", "app.py")
+    _git(seed, "commit", "-m", "initial")
+    main_sha = _git(seed, "rev-parse", "HEAD")
+    _git(seed, "remote", "add", "origin", remote.as_uri())
+    _git(seed, "push", "-u", "origin", "main")
+
+    _git(seed, "checkout", "-b", "feat/shallow")
+    (seed / "app.py").write_text(
+        "def a() -> int:\n    return 1\n\n\ndef b() -> int:\n    return 2\n",
+        encoding="utf-8",
+    )
+    _git(seed, "add", "app.py")
+    _git(seed, "commit", "-m", "commit 1")
+    (seed / "extra.py").write_text("VALUE = 42\n", encoding="utf-8")
+    _git(seed, "add", "extra.py")
+    _git(seed, "commit", "-m", "commit 2")
+    _git(seed, "push", "-u", "origin", "feat/shallow")
+
+    clone = tmp_path / "shallow-clone"
+    _git(tmp_path, "clone", "--depth=1", "--branch", "feat/shallow", remote.as_uri(), str(clone))
+    assert _git(clone, "rev-parse", "--is-shallow-repository") == "true"
+
+    assert get_merge_base(clone, "origin/main", "HEAD") == main_sha
+    diff = get_diff(clone, "origin/main", "HEAD")
+    assert "+def b() -> int:" in diff
+    assert "diff --git a/extra.py b/extra.py" in diff
