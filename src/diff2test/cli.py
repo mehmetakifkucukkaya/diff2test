@@ -291,6 +291,13 @@ def ci(
     """Run diff2test inside a GitHub Actions pull_request workflow."""
     _configure_logging(verbose)
 
+    if mode not in {"comment", "commit"}:
+        typer.echo(
+            f"Error: invalid --mode {mode!r}; expected 'comment' or 'commit'.",
+            err=True,
+        )
+        raise typer.Exit(code=2)
+
     try:
         repo_root = get_repo_root((repo or Path(".")).resolve())
         pr = load_pr_context()
@@ -326,7 +333,13 @@ def ci(
 
     try:
         cfg = load_config(repo_root, overrides=overrides)
-        results = run_pipeline(repo_root, cfg, head_ref="HEAD", dry_run=dry_run)
+        results = run_pipeline(
+            repo_root,
+            cfg,
+            head_ref="HEAD",
+            dry_run=dry_run,
+            report_path=resolved_report,
+        )
     except LLMError as exc:
         typer.echo(f"Warning: {exc}", err=True)
         if not dry_run and not os.environ.get("DIFF2TEST_SKIP_GITHUB_API"):
@@ -356,7 +369,7 @@ def ci(
         newline="\n",
     )
 
-    if not dry_run and not os.environ.get("DIFF2TEST_SKIP_GITHUB_API"):
+    if results and not dry_run and not os.environ.get("DIFF2TEST_SKIP_GITHUB_API"):
         try:
             publish_pr_results(repo_root, pr, results, mode=mode)
         except GitHubAPIError as exc:

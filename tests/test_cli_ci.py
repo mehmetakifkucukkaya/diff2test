@@ -176,3 +176,42 @@ def test_ci_rate_limit_posts_error_comment_and_respects_fail_on_error(
 
     res_hard = runner.invoke(app, ["ci", "--repo", str(repo), "--fail-on-error"])
     assert res_hard.exit_code == 1
+
+
+def test_ci_rejects_invalid_mode_and_skips_pr_comment_on_empty_diff(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    repo = _make_pr_repo(tmp_path)
+    event_path = _write_event(tmp_path)
+    gh_output = tmp_path / "github_output.txt"
+    gh_summary = tmp_path / "github_summary.md"
+
+    bad_mode = runner.invoke(app, ["ci", "--repo", str(repo), "--mode", "push"])
+    assert bad_mode.exit_code == 2
+    assert "invalid --mode" in bad_mode.output
+
+    # Remove the feature commit's diff by resetting to main (0 eligible files)
+    _git(repo, "checkout", "main")
+    monkeypatch.setenv("GITHUB_EVENT_PATH", str(event_path))
+    monkeypatch.setenv("GITHUB_REPOSITORY", "owner/repo")
+    monkeypatch.setenv("GITHUB_TOKEN", "tok")
+    monkeypatch.setenv("GITHUB_ACTOR", "octocat")
+    monkeypatch.setenv("GITHUB_OUTPUT", str(gh_output))
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(gh_summary))
+    monkeypatch.delenv("DIFF2TEST_SKIP_GITHUB_API", raising=False)
+
+    called_publish = False
+
+    def _fail_if_published(*_args, **_kwargs):
+        nonlocal called_publish
+        called_publish = True
+        return "comment"
+
+    monkeypatch.setattr("diff2test.cli.publish_pr_results", _fail_if_published)
+
+    res = runner.invoke(app, ["ci", "--repo", str(repo)])
+    assert res.exit_code == 0, res.output
+    assert called_publish is False
+    assert "generated-count=0" in gh_output.read_text(encoding="utf-8")
+    assert "No eligible changed source files" in gh_summary.read_text(encoding="utf-8")
