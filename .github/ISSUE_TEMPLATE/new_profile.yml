@@ -1,0 +1,26 @@
+name: New Language / Framework Profile
+description: Propose or request a test generation profile for a language or framework
+title: "profile: "
+labels: ["profile", "enhancement"]
+body:
+  - type: input
+    id: language
+    attributes:
+      label: Language & Framework
+      placeholder: "TypeScript / Vitest"
+    validations:
+      required: true
+  - type: input
+    id: test_command
+    attributes:
+      label: Default Test Command
+      placeholder: "npx vitest run {test_path}"
+    validations:
+      required: true
+  - type: textarea
+    id: conventions
+    attributes:
+      label: Test Conventions & Mocking Library
+      description: File naming pattern, test directory, preferred mocking library, and key rules.
+    validations:
+      required: true
