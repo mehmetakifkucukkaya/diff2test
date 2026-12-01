@@ -97,3 +97,51 @@ def test_cli_init_creates_config_and_respects_force(tmp_path: Path) -> None:
 
     forced = runner.invoke(app, ["init", "--repo", str(tmp_path), "--force"])
     assert forced.exit_code == 0
+
+
+def test_cli_exit_codes_and_summary_output(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    repo = _make_git_repo(tmp_path)
+
+    # Exit 0 on empty diff
+    noop = runner.invoke(app, ["generate", "--repo", str(repo), "--base", "HEAD"])
+    assert noop.exit_code == 0
+    assert "No eligible changed source files" in noop.output
+
+    # Exit 1 when test generation fails all retries
+    bad_fake = FakeLLMClient(
+        ["```python\nfrom src.calc import sub\n\ndef test_sub():\n    assert sub(5, 2) == 99\n```"]
+    )
+    monkeypatch.setattr("diff2test.pipeline.create_client", lambda _cfg: bad_fake)
+    cmd = f'"{Path(sys.executable).as_posix()}" -m pytest {{test_path}} -q'
+    failed = runner.invoke(
+        app,
+        [
+            "generate",
+            "--repo",
+            str(repo),
+            "--base",
+            "main",
+            "--max-retries",
+            "1",
+            "--test-command",
+            cmd,
+        ],
+    )
+    assert failed.exit_code == 1
+    assert "[FAIL] src/calc.py -> tests/test_calc.py" in failed.output
+    assert "Summary: 0 passed, 1 failed (total 1)." in failed.output
+
+    # Exit 2 on invalid git ref / config error
+    bad_ref = runner.invoke(app, ["generate", "--repo", str(repo), "--base", "no-such-branch"])
+    assert bad_ref.exit_code == 2
+
+    # Exit 3 on LLM error (missing key)
+    llm_err = runner.invoke(
+        app,
+        ["generate", "--repo", str(repo), "--base", "main", "--provider", "github"],
+        env={"GITHUB_TOKEN": "", "DIFF2TEST_API_KEY": ""},
+    )
+    assert llm_err.exit_code == 3
