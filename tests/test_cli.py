@@ -69,3 +69,13 @@ def test_cli_generate_dry_run_and_success(
     data = json.loads(res.output)
     assert data["generated_count"] == 1
     assert (repo / "tests" / "test_calc.py").is_file()
+
+
+def test_cli_detect_outputs_framework_and_files(tmp_path: Path) -> None:
+    repo = _make_git_repo(tmp_path)
+    res = runner.invoke(app, ["detect", "--repo", str(repo), "--base", "main", "--json"])
+    assert res.exit_code == 0
+    payload = json.loads(res.output)
+    assert payload["framework"] == "pytest"
+    assert payload["profile"] == "python-fastapi"
+    assert [f["path"] for f in payload["files"]] == ["src/calc.py"]

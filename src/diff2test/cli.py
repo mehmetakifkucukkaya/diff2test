@@ -11,8 +11,8 @@ from diff2test import __version__
 from diff2test.config import ConfigError, load_config
 from diff2test.git_handler import GitError, get_repo_root
 from diff2test.llm_client import LLMError
-from diff2test.pipeline import run_pipeline
-from diff2test.profiles import ProfileError
+from diff2test.pipeline import collect_changes, run_pipeline
+from diff2test.profiles import ProfileError, select_profile
 from diff2test.runner import RunnerError, serialize_results
 
 app = typer.Typer(
@@ -118,3 +118,57 @@ def generate(
     _print_summary(results, json_output=json_output)
     if any(not r.success for r in results):
         raise typer.Exit(code=1)
+
+
+@app.command()
+def detect(
+    base: str | None = typer.Option(None, "--base", help="Base git ref."),
+    head: str = typer.Option("HEAD", "--head", help="Head git ref."),
+    json_output: bool = typer.Option(False, "--json", help="Emit JSON output."),
+    repo: Annotated[
+        Path | None, typer.Option("--repo", help="Path inside target git repository.")
+    ] = None,
+) -> None:
+    """Show auto-detected framework, config, profile, and eligible diff files."""
+    try:
+        repo_root = get_repo_root((repo or Path(".")).resolve())
+        cfg = load_config(repo_root, overrides={"base_ref": base})
+        profile = (
+            cfg.profile
+            if cfg.profile and cfg.profile != "generic"
+            else select_profile(cfg.framework, repo_root=repo_root).name
+        )
+        changes = collect_changes(repo_root, cfg, head_ref=head)
+    except (ConfigError, ProfileError, GitError) as exc:
+        typer.echo(f"Error: {exc}", err=True)
+        raise typer.Exit(code=2) from exc
+
+    payload = {
+        "repo_root": str(repo_root),
+        "framework": cfg.framework,
+        "test_command": cfg.test_command,
+        "profile": profile,
+        "provider": cfg.provider,
+        "model": cfg.model,
+        "files": [
+            {
+                "path": c.path,
+                "status": c.status,
+                "language": c.language,
+                "symbols": list(c.changed_symbols),
+            }
+            for c in changes
+        ],
+    }
+    if json_output:
+        typer.echo(json.dumps(payload, indent=2))
+        return
+
+    typer.echo(f"Framework: {cfg.framework or 'none'}")
+    typer.echo(f"Test command: {cfg.test_command or 'none'}")
+    typer.echo(f"Profile: {profile}")
+    typer.echo(f"Provider: {cfg.provider} ({cfg.model or 'default'})")
+    typer.echo(f"Eligible files ({len(changes)}):")
+    for c in changes:
+        syms = ", ".join(c.changed_symbols) or "-"
+        typer.echo(f"  - {c.path} [{c.language}] symbols: {syms}")
