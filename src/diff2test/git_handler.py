@@ -14,7 +14,7 @@ from diff2test.symbols import extract_changed_symbols
 
 logger = logging.getLogger(__name__)
 
-_DIFF_HEADER_RE = re.compile(r"^diff --git a/(.+?) b/(.+)$")
+_DIFF_HEADER_RE = re.compile(r'^diff --git (?:"a/(.+?)"|a/(.+?)) (?:"b/(.+?)"|b/(.+))$')
 _HUNK_HEADER_RE = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 _EXTENSION_LANGUAGE: dict[str, str] = {
     ".py": "python",
@@ -106,12 +106,62 @@ def get_diff(repo_root: Path, base: str, head: str = "HEAD") -> str:
     merge_base = get_merge_base(repo_root, base, head)
     return _run_git(
         repo_root,
-        ["diff", "--unified=3", "--no-color", "--find-renames", f"{merge_base}..{head}"],
+        [
+            "-c",
+            "core.quotepath=false",
+            "diff",
+            "--unified=3",
+            "--no-color",
+            "--find-renames",
+            f"{merge_base}..{head}",
+        ],
     )
 
 
+_GIT_OCTAL_ESCAPE_RE = re.compile(r"\\([0-7]{3})")
+
+
+def _unescape_git_path(raw_path: str) -> str:
+    path = raw_path.strip()
+    if len(path) >= 2 and path.startswith('"') and path.endswith('"'):
+        path = path[1:-1]
+
+    if "\\" in path:
+        raw_bytes = bytearray()
+        idx = 0
+        escape_map = {
+            "\\": b"\\",
+            '"': b'"',
+            "n": b"\n",
+            "r": b"\r",
+            "t": b"\t",
+            "a": b"\a",
+            "b": b"\b",
+            "f": b"\f",
+            "v": b"\v",
+        }
+        while idx < len(path):
+            ch = path[idx]
+            if ch == "\\" and idx + 1 < len(path):
+                octal_match = _GIT_OCTAL_ESCAPE_RE.match(path, idx)
+                if octal_match:
+                    raw_bytes.append(int(octal_match.group(1), 8))
+                    idx += 4
+                    continue
+                nxt = path[idx + 1]
+                if nxt in escape_map:
+                    raw_bytes.extend(escape_map[nxt])
+                    idx += 2
+                    continue
+            raw_bytes.extend(ch.encode("utf-8"))
+            idx += 1
+        path = raw_bytes.decode("utf-8", errors="replace")
+
+    return path.replace("\\", "/")
+
+
 def _normalize_diff_path(raw_path: str) -> str:
-    return raw_path.strip().strip('"').replace("\\", "/")
+    return _unescape_git_path(raw_path)
 
 
 def parse_diff(diff_text: str) -> list[FileChange]:
@@ -132,7 +182,8 @@ def parse_diff(diff_text: str) -> list[FileChange]:
         if not header_match:
             continue
 
-        path = _normalize_diff_path(header_match.group(2))
+        raw_b_path = header_match.group(3) or header_match.group(4) or ""
+        path = _normalize_diff_path(raw_b_path)
         status = "M"
         is_deleted = False
         is_binary = False
@@ -154,6 +205,8 @@ def parse_diff(diff_text: str) -> list[FileChange]:
                     is_binary = True
                 elif line.startswith("+++ b/"):
                     path = _normalize_diff_path(line[6:])
+                elif line.startswith('+++ "b/') and line.endswith('"'):
+                    path = _normalize_diff_path(line[7:-1])
 
             hunk_match = _HUNK_HEADER_RE.match(line)
             if hunk_match:

@@ -101,3 +101,20 @@ def test_get_merge_base_and_diff_handle_shallow_clone(tmp_path: Path) -> None:
     diff = get_diff(clone, "origin/main", "HEAD")
     assert "+def b() -> int:" in diff
     assert "diff --git a/extra.py b/extra.py" in diff
+
+
+def test_get_diff_and_parse_diff_handle_non_ascii_filename(tmp_path: Path) -> None:
+    from diff2test.git_handler import parse_diff
+
+    repo = _init_repo(tmp_path)
+    _git(repo, "checkout", "-b", "feat/non-ascii")
+    non_ascii_name = "i\u015f\u0131k.py"
+    non_ascii_file = repo / non_ascii_name
+    non_ascii_file.write_text("def glow() -> int:\n    return 1\n", encoding="utf-8")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-m", "add non-ascii file")
+
+    diff = get_diff(repo, "main", "HEAD")
+    changes = parse_diff(diff)
+    assert [c.path for c in changes] == [non_ascii_name]
+    assert (repo / changes[0].path).is_file()

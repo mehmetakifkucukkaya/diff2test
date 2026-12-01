@@ -62,3 +62,20 @@ def test_detect_language_by_extension(path: str, expected: str) -> None:
 def test_parse_diff_populates_language() -> None:
     changes = parse_diff(FIXTURE_PATH.read_text(encoding="utf-8"))
     assert all(c.language == "python" for c in changes)
+
+
+def test_parse_diff_handles_quoted_octal_non_ascii_paths() -> None:
+    diff_text = (
+        'diff --git "a/i\\305\\237\\304\\261k.py" "b/i\\305\\237\\304\\261k.py"\n'
+        "new file mode 100644\n"
+        "--- /dev/null\n"
+        '+++ "b/i\\305\\237\\304\\261k.py"\n'
+        "@@ -0,0 +1,2 @@\n"
+        "+def f():\n"
+        "+    return 1\n"
+    )
+    changes = parse_diff(diff_text)
+    assert len(changes) == 1
+    assert changes[0].path == "i\u015f\u0131k.py"
+    assert changes[0].language == "python"
+    assert changes[0].status == "A"
