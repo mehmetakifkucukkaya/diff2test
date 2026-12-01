@@ -1,5 +1,9 @@
 """Unit tests for git diff filtering and limits."""
 
+import logging
+
+import pytest
+
 from diff2test.git_handler import filter_changes
 from diff2test.models import Config, FileChange, Hunk
 
@@ -26,7 +30,7 @@ def test_filter_changes_drops_default_excludes_unsupported_and_deletions() -> No
     ]
 
     filtered = filter_changes(changes, Config())
-    assert [c.path for c in filtered] == ["src/app.py", "lib/main.dart"]
+    assert [c.path for c in filtered] == ["lib/main.dart", "src/app.py"]
 
 
 def test_filter_changes_applies_user_excludes() -> None:
@@ -38,3 +42,30 @@ def test_filter_changes_applies_user_excludes() -> None:
     cfg = Config(exclude=("scripts/**", "**/generated/**"))
     filtered = filter_changes(changes, cfg)
     assert [c.path for c in filtered] == ["src/app.py"]
+
+
+def test_filter_changes_skips_oversized_diff_with_warning(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    changes = [
+        _make_change("src/small.py", added_count=5),
+        _make_change("src/huge.py", added_count=15),
+    ]
+    cfg = Config(max_diff_lines=10)
+    with caplog.at_level(logging.WARNING):
+        filtered = filter_changes(changes, cfg)
+
+    assert [c.path for c in filtered] == ["src/small.py"]
+    assert "src/huge.py" in caplog.text
+
+
+def test_filter_changes_prioritizes_by_added_lines_and_caps_max_files() -> None:
+    changes = [
+        _make_change("src/a.py", added_count=2),
+        _make_change("src/b.py", added_count=10),
+        _make_change("src/c.py", added_count=5),
+        _make_change("src/d.py", added_count=10),
+    ]
+    cfg = Config(max_files=2)
+    filtered = filter_changes(changes, cfg)
+    assert [c.path for c in filtered] == ["src/b.py", "src/d.py"]

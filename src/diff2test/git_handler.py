@@ -177,7 +177,7 @@ def _added_line_count(change: FileChange) -> int:
 
 
 def filter_changes(changes: list[FileChange], cfg: Config) -> list[FileChange]:
-    """Filter out ignored, unsupported, and deletion-only file changes."""
+    """Filter ignored/unsupported changes and enforce diff line and file limits."""
     patterns = DEFAULT_EXCLUDES + cfg.exclude
     kept: list[FileChange] = []
 
@@ -187,8 +187,18 @@ def filter_changes(changes: list[FileChange], cfg: Config) -> list[FileChange]:
             continue
         if not change.language:
             continue
-        if _added_line_count(change) == 0:
+        added_lines = _added_line_count(change)
+        if added_lines == 0:
+            continue
+        if added_lines > cfg.max_diff_lines:
+            logger.warning(
+                "Skipping '%s': %d added lines exceed max_diff_lines (%d).",
+                change.path,
+                added_lines,
+                cfg.max_diff_lines,
+            )
             continue
         kept.append(change)
 
-    return kept
+    kept.sort(key=lambda c: (-_added_line_count(c), c.path))
+    return kept[: cfg.max_files]
