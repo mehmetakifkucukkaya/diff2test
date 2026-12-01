@@ -33,17 +33,43 @@ def is_bot_actor(
     return any(normalized == bot.strip().lower() for bot in bot_actors if bot.strip())
 
 
+def is_generated_commit_message(message: str) -> bool:
+    """Return True when ``message`` contains the ``Generated-By: diff2test`` trailer."""
+    target = GENERATED_BY_TRAILER.lower()
+    return any(line.strip().lower() == target for line in message.splitlines())
+
+
+def get_head_commit_message(repo_root: Path, ref: str = "HEAD") -> str:
+    """Read the full commit message for ``ref`` in ``repo_root``."""
+    return _run_git_cmd(repo_root, ["log", "-1", "--format=%B", ref])
+
+
 def should_skip(
     *,
     actor: str | None = None,
     environ: Mapping[str, str] | None = None,
     bot_actors: Iterable[str] = DEFAULT_BOT_ACTORS,
+    head_commit_message: str | None = None,
+    repo_root: Path | None = None,
+    head_ref: str = "HEAD",
 ) -> tuple[bool, str]:
     """Return ``(True, reason)`` if the current CI run should be skipped to prevent loops."""
     env = os.environ if environ is None else environ
     effective_actor = (env.get("GITHUB_ACTOR", "") if actor is None else actor).strip()
     if is_bot_actor(effective_actor, bot_actors=bot_actors):
         return (True, f"Skipped: triggered by bot actor '{effective_actor}'.")
+
+    message = head_commit_message
+    if message is None and repo_root is not None:
+        try:
+            message = get_head_commit_message(repo_root, head_ref)
+        except GitHubAPIError as exc:
+            logger.warning("Could not inspect head commit message for loop guard: %s", exc)
+            message = ""
+
+    if message and is_generated_commit_message(message):
+        return (True, f"Skipped: head commit contains '{GENERATED_BY_TRAILER}' trailer.")
+
     return (False, "")
 
 
