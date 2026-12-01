@@ -89,7 +89,7 @@ diff2test init
 - **Cost:**
   Using the default `github` provider runs on GitHub Models via `GITHUB_TOKEN` (subject to GitHub Models rate limits). You can switch to any BYOK provider (`openai`, `deepseek`, `litellm`, `ollama`) at any time.
 - **Supported Languages & Frameworks:**
-  Auto-detects `pytest` (`python-fastapi` / `generic`), `flutter test` (`flutter-widget`), `npm test`, `go test`, and `cargo test`. Additional frameworks can be added via [custom YAML profiles](docs/writing-profiles.md).
+  Auto-detects `pytest` (`python-fastapi` / `generic`), `flutter test` (`dart-flutter`), `npm test`, `go test`, and `cargo test`. Additional frameworks can be added via [custom YAML profiles](docs/writing-profiles.md).
 - **Known Limitations & Troubleshooting:**
   - **Rate limits (`429`):** By default `fail-on-error` is `false`, so rate limits post a warning comment without breaking your PR. Switch `model` or configure a BYOK `api-key` if you hit GitHub Models quotas.
   - **Fork PRs:** Pull requests from forks lack write tokens, so `mode: commit` automatically falls back to `mode: comment`.

@@ -127,3 +127,21 @@ def test_load_builtin_dart_flutter_and_list_all_builtins() -> None:
     assert select_profile(None).name == "generic"
     assert select_profile("unknown").name == "generic"
     assert set(list_profiles()) >= {"dart-flutter", "generic", "python-fastapi"}
+
+
+def test_writing_profiles_doc_example_is_valid_yaml(tmp_path: Path) -> None:
+    import re
+
+    doc_path = Path(__file__).resolve().parents[1] / "docs" / "writing-profiles.md"
+    doc_text = doc_path.read_text(encoding="utf-8")
+    match = re.search(r"```yaml\s+(name:\s+typescript-vitest.*?)```", doc_text, re.DOTALL)
+    assert match is not None
+
+    profiles_dir = tmp_path / ".diff2test" / "profiles"
+    profiles_dir.mkdir(parents=True)
+    (profiles_dir / "typescript-vitest.yaml").write_text(match.group(1), encoding="utf-8")
+
+    loaded = load_profile("typescript-vitest", repo_root=tmp_path)
+    assert loaded.language == "typescript"
+    assert loaded.framework == "vitest"
+    assert loaded.test_dir == "tests"

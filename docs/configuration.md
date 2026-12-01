@@ -19,7 +19,7 @@
 | `test_command` | `string \| null` | Auto-detected | Command template with `{test_path}` placeholder (e.g., `pytest {test_path} -q`). |
 | `framework` | `string \| null` | Auto-detected | Test framework (`pytest`, `flutter`, `npm`, `go`, `cargo`). |
 | `profile` | `string` | `auto` | Profile name (`auto` selects based on framework; set `generic` explicitly to force `generic`). |
-| `provider` | `string` | `github` | LLM provider (`github`, `openai`, `anthropic`, `deepseek`, `ollama`, `litellm`, `openai-compatible`). |
+| `provider` | `string` | `github` | LLM provider (`github`, `openai`, `groq`, `deepseek`, `gemini`, `ollama`, `litellm`, `openai-compatible`). |
 | `model` | `string \| null` | Provider default | Model identifier (e.g., `openai/gpt-4o-mini`, `deepseek-chat`, `qwen2.5-coder:14b`). |
 | `base_ref` | `string` | `origin/main` | Base git ref used to compute the diff. |
 | `max_files` | `int` | `5` | Maximum number of changed source files processed per run (`>= 1`). |
@@ -64,7 +64,7 @@
 ## Environment Variables
 
 - **Config overrides:** `DIFF2TEST_TEST_COMMAND`, `DIFF2TEST_FRAMEWORK`, `DIFF2TEST_PROFILE`, `DIFF2TEST_PROVIDER`, `DIFF2TEST_MODEL`, `DIFF2TEST_BASE_REF`, `DIFF2TEST_MAX_FILES`, `DIFF2TEST_MAX_DIFF_LINES`, `DIFF2TEST_MAX_RETRIES`, `DIFF2TEST_TEST_TIMEOUT_SEC`, `DIFF2TEST_EXCLUDE` (comma-separated), `DIFF2TEST_EXTRA_INSTRUCTIONS`, `DIFF2TEST_OUTPUT_MODE`.
-- **Credentials & endpoints:** `GITHUB_TOKEN` (GitHub Models), `DIFF2TEST_API_KEY` (generic BYOK override), `DIFF2TEST_BASE_URL` (for `openai-compatible`), `OPENAI_API_KEY`, `DEEPSEEK_API_KEY`.
+- **Credentials & endpoints:** `GITHUB_TOKEN` (GitHub Models), `DIFF2TEST_API_KEY` (generic BYOK override), `DIFF2TEST_BASE_URL` (for `openai-compatible`), `OPENAI_API_KEY`, `GROQ_API_KEY`, `DEEPSEEK_API_KEY`, `GEMINI_API_KEY`.
 
 ---
 
@@ -77,14 +77,14 @@ provider: github
 model: openai/gpt-4o-mini
 ```
 
-### OpenAI / DeepSeek
+### OpenAI / DeepSeek / Groq / Gemini
 
 ```yaml
-provider: openai          # or: deepseek
-model: gpt-4o-mini        # or: deepseek-chat
+provider: openai          # or: deepseek, groq, gemini
+model: gpt-4o-mini        # or: deepseek-chat, llama-3.3-70b-versatile, gemini-2.5-flash
 ```
 
-Set `OPENAI_API_KEY`, `DEEPSEEK_API_KEY`, or `DIFF2TEST_API_KEY`.
+Set `OPENAI_API_KEY`, `DEEPSEEK_API_KEY`, `GROQ_API_KEY`, `GEMINI_API_KEY`, or `DIFF2TEST_API_KEY`.
 
 ### Ollama (100% Local)
 
@@ -93,11 +93,11 @@ provider: ollama
 model: qwen2.5-coder:14b
 ```
 
-### Anthropic / Gemini via LiteLLM
+### Anthropic & Other Providers via LiteLLM
 
 Install `pip install "diff-to-test[litellm]"` and configure:
 
 ```yaml
 provider: litellm
-model: gemini/gemini-2.5-flash   # or: anthropic/claude-3-5-sonnet-latest
+model: anthropic/claude-3-5-sonnet-latest
 ```
