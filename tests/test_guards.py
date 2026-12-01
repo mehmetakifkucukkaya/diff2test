@@ -1,0 +1,40 @@
+"""Unit tests for hollow-test and assertion-deletion guards."""
+
+from diff2test.runner import check_guards, count_assertions
+
+
+def test_check_guards_accepts_valid_python_and_dart() -> None:
+    py_code = "def test_add():\n    assert 1 + 2 == 3\n"
+    assert check_guards(py_code, None, "python", forbidden_patterns=("pytest.skip",)) == []
+    assert count_assertions(py_code, "python") == (1, 1)
+
+    dart_code = "void main() {\n  test('adds', () {\n    expect(1 + 2, 3);\n  });\n}\n"
+    assert check_guards(dart_code, None, "dart", forbidden_patterns=("skip: true",)) == []
+    assert count_assertions(dart_code, "dart") == (1, 1)
+
+
+def test_check_guards_rejects_empty_syntax_error_and_hollow_tests() -> None:
+    assert check_guards("   ", None, "python") == ["generated test code is empty"]
+
+    syntax_bad = check_guards("def test_bad(:\n    pass\n", None, "python")
+    assert any("syntax error" in v for v in syntax_bad)
+
+    no_tests = check_guards("x = 1\nassert x == 1\n", None, "python")
+    assert "no test functions found" in no_tests
+
+    no_asserts = check_guards("def test_empty():\n    pass\n", None, "python")
+    assert any("below minimum" in v for v in no_asserts)
+
+
+def test_check_guards_rejects_forbidden_patterns_and_assertion_decrease() -> None:
+    trivially_true = "def test_t():\n    assert True\n"
+    assert any("assert True" in v for v in check_guards(trivially_true, None, "python"))
+
+    skipped = "import pytest\ndef test_s():\n    pytest.skip('nope')\n    assert 1 == 1\n"
+    v_skip = check_guards(skipped, None, "python", forbidden_patterns=("pytest.skip",))
+    assert any("pytest.skip" in v for v in v_skip)
+
+    prev = "def test_a():\n    assert 1 == 1\n    assert 2 == 2\n"
+    weakened = "def test_a():\n    assert 1 == 1\n"
+    v_dec = check_guards(weakened, prev, "python")
+    assert any("decreased from 2 to 1" in v for v in v_dec)

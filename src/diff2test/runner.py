@@ -1,5 +1,6 @@
 """Subprocess test runner, guards, and self-healing retry loop."""
 
+import ast
 import re
 import shlex
 import subprocess
@@ -8,6 +9,7 @@ from pathlib import Path
 from diff2test.models import Config
 
 _ANSI_ESCAPE_RE = re.compile(r"\x1b\[[0-9;]*[mGKHF]")
+_DEFAULT_FORBIDDEN_PATTERNS: tuple[str, ...] = ("assert True",)
 
 
 class RunnerError(RuntimeError):
@@ -125,3 +127,93 @@ class TestFileTransaction:
         for directory in reversed(self._created_dirs):
             if directory.is_dir() and not any(directory.iterdir()):
                 directory.rmdir()
+
+
+_LANG_TEST_FUNC_RE: dict[str, re.Pattern[str]] = {
+    "dart": re.compile(r"\btest(?:Widgets)?\s*\("),
+    "typescript": re.compile(r"\b(?:it|test)\s*\("),
+    "javascript": re.compile(r"\b(?:it|test)\s*\("),
+    "go": re.compile(r"\bfunc\s+Test\w+\s*\("),
+    "rust": re.compile(r"#\[test\]"),
+}
+
+_LANG_ASSERTION_RE: dict[str, re.Pattern[str]] = {
+    "dart": re.compile(r"\bexpect\s*\("),
+    "typescript": re.compile(r"\b(?:expect\s*\(|assert\.)"),
+    "javascript": re.compile(r"\b(?:expect\s*\(|assert\.)"),
+    "go": re.compile(r"\bt\.(?:Error|Errorf|Fatal|Fatalf|Fail)\b|\bassert\."),
+    "rust": re.compile(r"\bassert(?:_eq|_ne)?!\s*\("),
+}
+
+
+def _count_python_tests_and_assertions(tree: ast.AST) -> tuple[int, int]:
+    test_funcs = 0
+    assertions = 0
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith(
+            "test_"
+        ):
+            test_funcs += 1
+        elif isinstance(node, ast.Assert):
+            assertions += 1
+        elif isinstance(node, ast.Call):
+            func = node.func
+            if (isinstance(func, ast.Attribute) and func.attr in {"raises", "assertRaises"}) or (
+                isinstance(func, ast.Name) and func.id.startswith("assert")
+            ):
+                assertions += 1
+    return test_funcs, assertions
+
+
+def count_assertions(code: str, language: str) -> tuple[int, int]:
+    """Return ``(test_function_count, assertion_count)`` for ``code``."""
+    if language == "python":
+        tree = ast.parse(code)
+        return _count_python_tests_and_assertions(tree)
+
+    fn_re = _LANG_TEST_FUNC_RE.get(language, re.compile(r"\btest\b", re.IGNORECASE))
+    assert_re = _LANG_ASSERTION_RE.get(language, re.compile(r"\b(?:assert|expect)\b"))
+    return len(fn_re.findall(code)), len(assert_re.findall(code))
+
+
+def check_guards(
+    code: str,
+    previous: str | None,
+    language: str,
+    *,
+    forbidden_patterns: tuple[str, ...] = (),
+    min_assertions: int = 1,
+) -> list[str]:
+    """Check generated test ``code`` for hollow tests, syntax errors, and weakened assertions."""
+    violations: list[str] = []
+    if not code.strip():
+        return ["generated test code is empty"]
+
+    if language == "python":
+        try:
+            tree = ast.parse(code)
+        except SyntaxError as exc:
+            return [f"python syntax error: {exc.msg}"]
+        test_funcs, assertions = _count_python_tests_and_assertions(tree)
+    else:
+        test_funcs, assertions = count_assertions(code, language)
+
+    if test_funcs < 1:
+        violations.append("no test functions found")
+    if assertions < min_assertions:
+        violations.append(f"assertion count ({assertions}) is below minimum ({min_assertions})")
+
+    patterns = tuple(dict.fromkeys((*_DEFAULT_FORBIDDEN_PATTERNS, *forbidden_patterns)))
+    for pattern in patterns:
+        if pattern and pattern in code:
+            violations.append(f"forbidden pattern detected: {pattern}")
+
+    if previous is not None:
+        try:
+            _, prev_assertions = count_assertions(previous, language)
+        except SyntaxError:
+            prev_assertions = 0
+        if assertions < prev_assertions:
+            violations.append(f"assertion count decreased from {prev_assertions} to {assertions}")
+
+    return violations
