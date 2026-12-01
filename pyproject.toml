@@ -69,6 +69,7 @@ select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+norecursedirs = ["fixtures"]
 addopts = "-ra --strict-markers"
 markers = [
     "e2e: end-to-end tests that may invoke external tools or real LLMs",
