@@ -205,6 +205,17 @@ class LiteLLMClient:
         return content
 
 
+@dataclass
+class StaticLLMClient:
+    """Deterministic LLM client returning a preconfigured response (used in CI self-tests)."""
+
+    response: str
+
+    def complete(self, messages: list[Message]) -> str:
+        """Return the configured static response."""
+        return self.response
+
+
 def resolve_default_provider(
     configured: str | None,
     environ: Mapping[str, str] | None = None,
@@ -227,6 +238,10 @@ def create_client(
 ) -> LLMClient:
     """Create an ``LLMClient`` configured for ``cfg.provider``."""
     env = os.environ if environ is None else environ
+    fake_response = env.get("DIFF2TEST_FAKE_LLM_RESPONSE", "").strip()
+    if fake_response:
+        return StaticLLMClient(fake_response)
+
     provider = resolve_default_provider(cfg.provider, env)
 
     if provider == "litellm":

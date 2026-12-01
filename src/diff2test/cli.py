@@ -2,6 +2,8 @@
 
 import json
 import logging
+import os
+import subprocess
 from pathlib import Path
 from typing import Annotated
 
@@ -10,6 +12,14 @@ import typer
 from diff2test import __version__
 from diff2test.config import CONFIG_FILENAME, ConfigError, detect_framework, load_config
 from diff2test.git_handler import GitError, get_repo_root
+from diff2test.github_api import (
+    GitHubAPIError,
+    load_pr_context,
+    post_or_update_error_comment,
+    publish_pr_results,
+    render_pr_comment,
+    should_skip,
+)
 from diff2test.llm_client import LLMError
 from diff2test.pipeline import collect_changes, run_pipeline
 from diff2test.profiles import ProfileError, select_profile
@@ -209,3 +219,162 @@ def init(
     ]
     config_path.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
     typer.echo(f"Created {config_path}")
+
+
+def _write_github_output(values: dict[str, str]) -> None:
+    output_path_raw = os.environ.get("GITHUB_OUTPUT", "").strip()
+    if not output_path_raw:
+        return
+    output_path = Path(output_path_raw)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    with output_path.open("a", encoding="utf-8", newline="\n") as handle:
+        for key, value in values.items():
+            handle.write(f"{key}={value}\n")
+
+
+def _write_step_summary(markdown: str) -> None:
+    summary_path_raw = os.environ.get("GITHUB_STEP_SUMMARY", "").strip()
+    if not summary_path_raw:
+        return
+    summary_path = Path(summary_path_raw)
+    summary_path.parent.mkdir(parents=True, exist_ok=True)
+    with summary_path.open("a", encoding="utf-8", newline="\n") as handle:
+        handle.write(markdown.rstrip("\n") + "\n")
+
+
+def _resolve_ci_base_ref(repo_root: Path, base_ref: str, base_sha: str) -> str:
+    if base_ref:
+        origin_ref = f"origin/{base_ref}"
+        check_origin = subprocess.run(
+            ["git", "rev-parse", "--verify", "--quiet", origin_ref],
+            cwd=repo_root,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if check_origin.returncode == 0:
+            return origin_ref
+        remotes = subprocess.run(
+            ["git", "remote"],
+            cwd=repo_root,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if "origin" in remotes.stdout.split():
+            return origin_ref
+        return base_ref
+    return base_sha or "main"
+
+
+@app.command()
+def ci(
+    mode: str = typer.Option("comment", "--mode", help="Result mode: 'comment' or 'commit'."),
+    provider: str | None = typer.Option(None, "--provider", help="LLM provider name."),
+    model: str | None = typer.Option(None, "--model", help="LLM model identifier."),
+    max_files: int | None = typer.Option(None, "--max-files", help="Max files per run."),
+    max_retries: int | None = typer.Option(None, "--max-retries", help="Max self-healing tries."),
+    test_command: str | None = typer.Option(None, "--test-command", help="Override test command."),
+    profile: str | None = typer.Option(None, "--profile", help="Profile name."),
+    fail_on_error: bool = typer.Option(False, "--fail-on-error", help="Fail job on errors."),
+    report_path: str = typer.Option(
+        "diff2test-report.json",
+        "--report-path",
+        help="Path for JSON report output.",
+    ),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Plan without calling LLM."),
+    verbose: bool = typer.Option(False, "--verbose", "-v", help="Enable debug logging."),
+    repo: Annotated[
+        Path | None, typer.Option("--repo", help="Path inside target git repository.")
+    ] = None,
+) -> None:
+    """Run diff2test inside a GitHub Actions pull_request workflow."""
+    _configure_logging(verbose)
+
+    try:
+        repo_root = get_repo_root((repo or Path(".")).resolve())
+        pr = load_pr_context()
+    except (GitError, GitHubAPIError) as exc:
+        typer.echo(f"Error: {exc}", err=True)
+        raise typer.Exit(code=2) from exc
+
+    report_p = Path(report_path)
+    resolved_report = report_p if report_p.is_absolute() else (repo_root / report_p)
+    skipped, reason = should_skip(actor=pr.actor, repo_root=repo_root)
+    if skipped:
+        typer.echo(reason)
+        _write_github_output(
+            {
+                "generated-count": "0",
+                "failed-count": "0",
+                "report-path": str(resolved_report),
+            }
+        )
+        _write_step_summary(f"## diff2test Report\n\n{reason}\n")
+        return
+
+    base_ref = _resolve_ci_base_ref(repo_root, pr.base_ref, pr.base_sha)
+    overrides = {
+        "base_ref": base_ref,
+        "provider": provider,
+        "model": model,
+        "max_files": max_files,
+        "max_retries": max_retries,
+        "test_command": test_command,
+        "profile": profile,
+    }
+
+    try:
+        cfg = load_config(repo_root, overrides=overrides)
+        results = run_pipeline(repo_root, cfg, head_ref="HEAD", dry_run=dry_run)
+    except LLMError as exc:
+        typer.echo(f"Warning: {exc}", err=True)
+        if not dry_run and not os.environ.get("DIFF2TEST_SKIP_GITHUB_API"):
+            try:
+                post_or_update_error_comment(pr, str(exc))
+            except GitHubAPIError as api_exc:
+                typer.echo(f"Warning: failed to post PR comment: {api_exc}", err=True)
+        _write_github_output(
+            {
+                "generated-count": "0",
+                "failed-count": "0",
+                "report-path": str(resolved_report),
+            }
+        )
+        _write_step_summary(f"## diff2test Report\n\n> **Warning:** {exc}\n")
+        if fail_on_error:
+            raise typer.Exit(code=1) from exc
+        return
+    except (ConfigError, ProfileError, GitError, RunnerError) as exc:
+        typer.echo(f"Error: {exc}", err=True)
+        raise typer.Exit(code=2) from exc
+
+    resolved_report.parent.mkdir(parents=True, exist_ok=True)
+    resolved_report.write_text(
+        json.dumps(serialize_results(results), indent=2) + "\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+
+    if not dry_run and not os.environ.get("DIFF2TEST_SKIP_GITHUB_API"):
+        try:
+            publish_pr_results(repo_root, pr, results, mode=mode)
+        except GitHubAPIError as exc:
+            typer.echo(f"Warning: failed to publish PR results: {exc}", err=True)
+            if fail_on_error:
+                raise typer.Exit(code=1) from exc
+
+    generated_count = sum(1 for r in results if r.success)
+    failed_count = len(results) - generated_count
+    _write_github_output(
+        {
+            "generated-count": str(generated_count),
+            "failed-count": str(failed_count),
+            "report-path": str(resolved_report),
+        }
+    )
+    _write_step_summary(render_pr_comment(results))
+    _print_summary(results, json_output=False)
+
+    if fail_on_error and failed_count > 0:
+        raise typer.Exit(code=1)
