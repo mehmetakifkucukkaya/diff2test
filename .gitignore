@@ -23,4 +23,10 @@ Thumbs.db
 PRD.md
 AGENTS.md
 .agents/
-docs/
+docs/phases/
+docs/README.md
+docs/roadmap.md
+docs/decisions.md
+docs/architecture.md
+docs/git-workflow.md
+docs/validation-log.md
