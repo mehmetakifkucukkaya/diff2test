@@ -68,7 +68,11 @@ class OpenAICompatibleClient:
         }
 
         last_error: Exception | None = None
-        with httpx.Client(timeout=self.timeout, transport=self._transport) as client:
+        with httpx.Client(
+            timeout=self.timeout,
+            transport=self._transport,
+            follow_redirects=True,
+        ) as client:
             for attempt in range(1, self.max_attempts + 1):
                 try:
                     response = client.post(url, headers=headers, json=payload)
@@ -114,7 +118,10 @@ class OpenAICompatibleClient:
                     data = response.json()
                     content = data["choices"][0]["message"]["content"]
                 except (ValueError, KeyError, IndexError, TypeError) as exc:
-                    raise LLMError(f"Malformed LLM response payload from {url}.") from exc
+                    raise LLMError(
+                        f"Malformed LLM response payload ({response.status_code}) from {url}: "
+                        f"{response.text[:300]}"
+                    ) from exc
 
                 if not isinstance(content, str):
                     raise LLMError(f"Expected string content in LLM response from {url}.")
