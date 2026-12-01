@@ -1,5 +1,6 @@
 """Multi-provider LLM client abstraction."""
 
+import importlib
 import os
 import time
 from collections.abc import Callable, Mapping
@@ -157,6 +158,43 @@ PROVIDER_PRESETS: dict[str, ProviderPreset] = {
 }
 
 
+class LiteLLMClient:
+    """Optional adapter delegating completions to ``litellm.completion``."""
+
+    def __init__(self, *, model: str, api_key: str | None = None, temperature: float = 0.2) -> None:
+        self.model = model
+        self.api_key = api_key
+        self.temperature = temperature
+
+    def complete(self, messages: list[Message]) -> str:
+        """Send chat completion via ``litellm`` if installed."""
+        try:
+            litellm = importlib.import_module("litellm")
+        except ImportError as exc:
+            raise LLMError(
+                "Optional dependency 'litellm' is not installed. "
+                "Install it with: pip install 'diff-to-test[litellm]'"
+            ) from exc
+
+        kwargs: dict[str, Any] = {
+            "model": self.model,
+            "temperature": self.temperature,
+            "messages": [{"role": m.role, "content": m.content} for m in messages],
+        }
+        if self.api_key:
+            kwargs["api_key"] = self.api_key
+
+        try:
+            response = litellm.completion(**kwargs)
+            content = response.choices[0].message.content
+        except Exception as exc:
+            raise LLMError(f"LiteLLM completion failed: {exc}") from exc
+
+        if not isinstance(content, str):
+            raise LLMError("LiteLLM returned non-string response content.")
+        return content
+
+
 def create_client(
     cfg: Config,
     *,
@@ -167,6 +205,10 @@ def create_client(
     """Create an ``LLMClient`` configured for ``cfg.provider``."""
     env = os.environ if environ is None else environ
     provider = cfg.provider.lower()
+
+    if provider == "litellm":
+        resolved_key = api_key or env.get("DIFF2TEST_API_KEY") or None
+        return LiteLLMClient(model=cfg.model or "gpt-4o-mini", api_key=resolved_key)
 
     if provider == "openai-compatible":
         resolved_url = base_url or env.get("DIFF2TEST_BASE_URL", "")

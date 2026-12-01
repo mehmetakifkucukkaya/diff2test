@@ -176,3 +176,43 @@ def test_create_client_ollama_requires_no_key_and_missing_key_raises() -> None:
 
     with pytest.raises(LLMError, match="GITHUB_TOKEN"):
         create_client(Config(provider="github"), environ={})
+
+
+def test_litellm_client_missing_dependency_raises_clear_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import importlib
+
+    from diff2test.models import Message
+
+    def _raise_import_error(name: str) -> object:
+        raise ImportError(name)
+
+    monkeypatch.setattr(importlib, "import_module", _raise_import_error)
+    client = create_client(Config(provider="litellm", model="claude-3-5-sonnet"), environ={})
+    with pytest.raises(LLMError, match="diff-to-test\\[litellm\\]"):
+        client.complete([Message(role="user", content="hi")])
+
+
+def test_litellm_client_success(monkeypatch: pytest.MonkeyPatch) -> None:
+    import importlib
+    from types import SimpleNamespace
+
+    from diff2test.models import Message
+
+    class _FakeLiteLLM:
+        @staticmethod
+        def completion(**kwargs):
+            assert kwargs["model"] == "claude-3-5-sonnet"
+            assert kwargs["api_key"] == "k-123"
+            return SimpleNamespace(
+                choices=[SimpleNamespace(message=SimpleNamespace(content="```python\npass\n```"))]
+            )
+
+    monkeypatch.setattr(importlib, "import_module", lambda _name: _FakeLiteLLM)
+    client = create_client(
+        Config(provider="litellm", model="claude-3-5-sonnet"),
+        api_key="k-123",
+        environ={},
+    )
+    assert "pass" in client.complete([Message(role="user", content="hi")])
