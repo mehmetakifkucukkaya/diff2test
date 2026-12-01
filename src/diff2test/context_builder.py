@@ -246,7 +246,7 @@ def build_context(
     """Assemble ``TestContext`` for generating tests for ``change``."""
     active_profile = profile
     if active_profile is None:
-        if cfg.profile and cfg.profile != "generic":
+        if cfg.profile and cfg.profile != "auto":
             active_profile = load_profile(cfg.profile, repo_root=repo_root)
         else:
             active_profile = select_profile(cfg.framework, repo_root=repo_root)

@@ -41,7 +41,7 @@ def run_pipeline(
 
     profile = (
         load_profile(cfg.profile, repo_root=repo_root)
-        if cfg.profile and cfg.profile != "generic"
+        if cfg.profile and cfg.profile != "auto"
         else select_profile(cfg.framework, repo_root=repo_root)
     )
 

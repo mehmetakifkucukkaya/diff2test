@@ -145,7 +145,7 @@ def detect(
         cfg = load_config(repo_root, overrides={"base_ref": base})
         profile = (
             cfg.profile
-            if cfg.profile and cfg.profile != "generic"
+            if cfg.profile and cfg.profile != "auto"
             else select_profile(cfg.framework, repo_root=repo_root).name
         )
         changes = collect_changes(repo_root, cfg, head_ref=head)

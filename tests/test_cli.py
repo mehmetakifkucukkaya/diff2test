@@ -145,3 +145,14 @@ def test_cli_exit_codes_and_summary_output(
         env={"GITHUB_TOKEN": "", "DIFF2TEST_API_KEY": ""},
     )
     assert llm_err.exit_code == 3
+
+
+def test_cli_detect_respects_explicit_generic_profile_in_yaml(tmp_path: Path) -> None:
+    repo = _make_git_repo(tmp_path)
+    (repo / ".diff2test.yml").write_text("profile: generic\n", encoding="utf-8")
+
+    res = runner.invoke(app, ["detect", "--repo", str(repo), "--base", "main", "--json"])
+    assert res.exit_code == 0
+    payload = json.loads(res.output)
+    assert payload["framework"] == "pytest"
+    assert payload["profile"] == "generic"

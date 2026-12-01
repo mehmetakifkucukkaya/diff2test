@@ -17,7 +17,7 @@ class Config:
 
     test_command: str | None = None
     framework: str | None = None
-    profile: str = "generic"
+    profile: str = "auto"
     provider: str = "github"
     model: str | None = None
     base_ref: str = "origin/main"

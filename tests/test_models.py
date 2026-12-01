@@ -19,7 +19,7 @@ def test_config_prd_defaults() -> None:
     cfg = Config()
     assert cfg.test_command is None
     assert cfg.framework is None
-    assert cfg.profile == "generic"
+    assert cfg.profile == "auto"
     assert cfg.provider == "github"
     assert cfg.model is None
     assert cfg.base_ref == "origin/main"
