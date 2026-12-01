@@ -1,10 +1,15 @@
 """Git diff retrieval, parsing, and change filtering."""
 
+import fnmatch
+import logging
 import re
 import subprocess
 from pathlib import Path
 
-from diff2test.models import FileChange, Hunk
+from diff2test.config import DEFAULT_EXCLUDES
+from diff2test.models import Config, FileChange, Hunk
+
+logger = logging.getLogger(__name__)
 
 _DIFF_HEADER_RE = re.compile(r"^diff --git a/(.+?) b/(.+)$")
 _HUNK_HEADER_RE = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
@@ -154,3 +159,36 @@ def parse_diff(diff_text: str) -> list[FileChange]:
         )
 
     return changes
+
+
+def _matches_exclude(posix_path: str, pattern: str) -> bool:
+    """Return True if ``posix_path`` matches a glob ``pattern``."""
+    norm_path = posix_path.lstrip("/")
+    norm_pattern = pattern.lstrip("/")
+    if fnmatch.fnmatch(norm_path, norm_pattern):
+        return True
+    if "/" not in norm_pattern and fnmatch.fnmatch(Path(norm_path).name, norm_pattern):
+        return True
+    return norm_pattern.startswith("**/") and _matches_exclude(norm_path, norm_pattern[3:])
+
+
+def _added_line_count(change: FileChange) -> int:
+    return sum(len(hunk.added_lines) for hunk in change.hunks)
+
+
+def filter_changes(changes: list[FileChange], cfg: Config) -> list[FileChange]:
+    """Filter out ignored, unsupported, and deletion-only file changes."""
+    patterns = DEFAULT_EXCLUDES + cfg.exclude
+    kept: list[FileChange] = []
+
+    for change in changes:
+        posix_path = change.path.replace("\\", "/")
+        if any(_matches_exclude(posix_path, pat) for pat in patterns):
+            continue
+        if not change.language:
+            continue
+        if _added_line_count(change) == 0:
+            continue
+        kept.append(change)
+
+    return kept
