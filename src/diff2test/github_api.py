@@ -1,7 +1,9 @@
 """GitHub Actions PR context, comments, commits, and loop guards."""
 
 import json
+import logging
 import os
+import subprocess
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -10,7 +12,12 @@ import httpx
 
 from diff2test.models import GenerationResult, PRContext
 
+logger = logging.getLogger(__name__)
+
 COMMENT_MARKER = "<!-- diff2test-report -->"
+GENERATED_BY_TRAILER = "Generated-By: diff2test"
+BOT_NAME = "github-actions[bot]"
+BOT_EMAIL = "41898282+github-actions[bot]@users.noreply.github.com"
 
 
 class GitHubAPIError(RuntimeError):
@@ -205,3 +212,69 @@ def post_or_update_comment(
         if COMMENT_MARKER in str(comment.get("body") or ""):
             return api.update_issue_comment(pr.repo, int(comment["id"]), body)
     return api.create_issue_comment(pr.repo, pr.pr_number, body)
+
+
+def _run_git_cmd(repo_root: Path, args: list[str]) -> str:
+    completed = subprocess.run(
+        ["git", *args],
+        cwd=repo_root,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
+    )
+    if completed.returncode != 0:
+        detail = (
+            completed.stderr.strip() or completed.stdout.strip() or f"exit {completed.returncode}"
+        )
+        raise GitHubAPIError(f"git {' '.join(args)} failed: {detail}")
+    return completed.stdout.strip()
+
+
+def commit_and_push(
+    repo_root: Path,
+    results: list[GenerationResult],
+    *,
+    branch: str | None = None,
+    push: bool = True,
+) -> list[str]:
+    """Commit passing test files with bot identity and ``[skip ci]`` + trailer, then push."""
+    passing_results = [
+        res for res in results if res.success and (repo_root / res.test_path).is_file()
+    ]
+    if not passing_results:
+        return []
+
+    passing_paths = [res.test_path for res in passing_results]
+    _run_git_cmd(repo_root, ["add", "--", *passing_paths])
+    staged = _run_git_cmd(repo_root, ["diff", "--cached", "--name-only"])
+    if not staged:
+        return []
+
+    if len(passing_results) == 1:
+        subject = f"test: add unit tests for {passing_results[0].source_path} [skip ci]"
+    else:
+        subject = f"test: add unit tests for {len(passing_results)} files [skip ci]"
+
+    _run_git_cmd(
+        repo_root,
+        [
+            "-c",
+            f"user.name={BOT_NAME}",
+            "-c",
+            f"user.email={BOT_EMAIL}",
+            "commit",
+            "-m",
+            subject,
+            "-m",
+            GENERATED_BY_TRAILER,
+        ],
+    )
+
+    if push:
+        push_args = ["push", "origin", branch] if branch else ["push"]
+        _run_git_cmd(repo_root, push_args)
+
+    logger.info("Committed %d passing test file(s).", len(passing_paths))
+    return passing_paths
