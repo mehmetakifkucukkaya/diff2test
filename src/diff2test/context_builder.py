@@ -3,7 +3,9 @@
 import re
 from pathlib import Path, PurePosixPath
 
-from diff2test.models import FileChange
+from diff2test.models import Config, FileChange, Message, TestContext
+from diff2test.profiles import Profile, load_profile, select_profile
+from diff2test.prompts import load_prompt
 
 _IGNORED_SCAN_DIRS = frozenset(
     {".git", ".venv", "venv", "node_modules", "build", "dist", "__pycache__"}
@@ -221,3 +223,67 @@ def collect_source_context(repo_root: Path, change: FileChange, max_lines: int =
             content = f"{content}\n\n# --- tests/conftest.py ---\n{conftest_text}"
 
     return content
+
+
+def _format_diff_lines(change: FileChange) -> str:
+    lines = [f"+{line_no}: {text}" for hunk in change.hunks for line_no, text in hunk.added_lines]
+    return "\n".join(lines) if lines else "(no added lines)"
+
+
+def _format_example_tests(example_tests: tuple[tuple[str, str], ...]) -> str:
+    if not example_tests:
+        return "(none found)"
+    blocks = [f"### `{path}`\n```\n{content.strip()}\n```" for path, content in example_tests]
+    return "\n\n".join(blocks)
+
+
+def build_context(
+    repo_root: Path,
+    change: FileChange,
+    cfg: Config,
+    profile: Profile | None = None,
+) -> TestContext:
+    """Assemble ``TestContext`` for generating tests for ``change``."""
+    active_profile = profile
+    if active_profile is None:
+        if cfg.profile and cfg.profile != "generic":
+            active_profile = load_profile(cfg.profile, repo_root=repo_root)
+        else:
+            active_profile = select_profile(cfg.framework, repo_root=repo_root)
+
+    example_paths = find_example_tests(repo_root, change, limit=2)
+    example_tests = tuple(
+        (rel.as_posix(), read_truncated(repo_root / rel, max_lines=200)) for rel in example_paths
+    )
+    target_path = resolve_test_path(repo_root, change, framework=cfg.framework).as_posix()
+    source_code = collect_source_context(repo_root, change)
+
+    instructions = active_profile.instructions.strip()
+    if cfg.extra_instructions.strip():
+        instructions = f"{instructions}\n\n{cfg.extra_instructions.strip()}".strip()
+
+    return TestContext(
+        source_file=change,
+        source_code=source_code,
+        example_tests=example_tests,
+        target_test_path=target_path,
+        profile_instructions=instructions,
+    )
+
+
+def build_generation_prompt(ctx: TestContext) -> list[Message]:
+    """Render system and user messages for initial test generation."""
+    system_msg = Message(role="system", content=load_prompt("system").strip())
+    symbols = ", ".join(ctx.source_file.changed_symbols) or "(none detected)"
+    user_template = load_prompt("generate")
+    user_content = user_template.format(
+        source_path=ctx.source_file.path,
+        language=ctx.source_file.language or "unknown",
+        target_test_path=ctx.target_test_path,
+        changed_symbols=symbols,
+        profile_instructions=ctx.profile_instructions or "(none)",
+        diff_lines=_format_diff_lines(ctx.source_file),
+        source_code=ctx.source_code,
+        example_tests=_format_example_tests(ctx.example_tests),
+    )
+    return [system_msg, Message(role="user", content=user_content.strip())]
