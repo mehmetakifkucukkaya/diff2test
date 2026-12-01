@@ -79,3 +79,25 @@ def test_healing_recovers_after_guard_violation(tmp_path: Path) -> None:
     assert len(result.attempts) == 2
     assert result.attempts[0].guard_violations
     assert result.attempts[1].guard_violations == []
+
+
+def test_healing_exhausted_rolls_back_and_keep_failed_retains_file(tmp_path: Path) -> None:
+    bad_reply = (
+        "```python\nfrom src.calc import add\n\ndef test_add():\n    assert add(1, 1) == 9\n```"
+    )
+
+    ctx = _make_sample_repo(tmp_path)
+    cfg = Config(framework="pytest", test_command=_pytest_cmd(), max_retries=3)
+    res_clean = generate_with_healing(tmp_path, ctx, FakeLLMClient([bad_reply] * 3), cfg)
+
+    assert res_clean.success is False
+    assert res_clean.final_code is None
+    assert len(res_clean.attempts) == 3
+    assert not (tmp_path / "tests" / "test_calc.py").exists()
+
+    res_keep = generate_with_healing(
+        tmp_path, ctx, FakeLLMClient([bad_reply] * 3), cfg, keep_failed=True
+    )
+    assert res_keep.success is False
+    assert res_keep.final_code is None
+    assert (tmp_path / "tests" / "test_calc.py").is_file()
