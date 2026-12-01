@@ -4,10 +4,12 @@ import fnmatch
 import logging
 import re
 import subprocess
+from dataclasses import replace
 from pathlib import Path
 
 from diff2test.config import DEFAULT_EXCLUDES
 from diff2test.models import Config, FileChange, Hunk
+from diff2test.symbols import extract_changed_symbols
 
 logger = logging.getLogger(__name__)
 
@@ -202,3 +204,18 @@ def filter_changes(changes: list[FileChange], cfg: Config) -> list[FileChange]:
 
     kept.sort(key=lambda c: (-_added_line_count(c), c.path))
     return kept[: cfg.max_files]
+
+
+def enrich_with_symbols(repo_root: Path, changes: list[FileChange]) -> list[FileChange]:
+    """Populate ``changed_symbols`` on each ``FileChange`` by reading its source file."""
+    enriched: list[FileChange] = []
+    for change in changes:
+        file_path = repo_root / change.path
+        if not file_path.is_file():
+            enriched.append(change)
+            continue
+        source_code = file_path.read_text(encoding="utf-8", errors="replace")
+        changed_lines = {line_no for hunk in change.hunks for line_no, _ in hunk.added_lines}
+        symbols = extract_changed_symbols(source_code, changed_lines, change.language)
+        enriched.append(replace(change, changed_symbols=symbols))
+    return enriched
