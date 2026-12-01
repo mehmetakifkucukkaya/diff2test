@@ -118,3 +118,23 @@ def test_healing_full_suite_failure_rejects_and_rolls_back(tmp_path: Path) -> No
     assert result.success is False
     assert "Full suite regression check failed" in result.attempts[0].output
     assert not (tmp_path / "tests" / "test_calc.py").exists()
+
+
+def test_healing_aborts_immediately_on_exit_127(tmp_path: Path) -> None:
+    ctx = _make_sample_repo(tmp_path)
+    cfg = Config(
+        framework="pytest",
+        test_command="nonexistent_test_runner_xyz {test_path}",
+        max_retries=3,
+    )
+    good_reply = (
+        "```python\nfrom src.calc import add\n\ndef test_add():\n    assert add(1, 2) == 3\n```"
+    )
+    client = FakeLLMClient([good_reply, good_reply, good_reply])
+
+    result = generate_with_healing(tmp_path, ctx, client, cfg)
+    assert result.success is False
+    assert len(result.attempts) == 1
+    assert result.attempts[0].exit_code == 127
+    assert len(client.calls) == 1
+    assert not (tmp_path / "tests" / "test_calc.py").exists()

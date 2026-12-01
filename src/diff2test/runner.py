@@ -5,6 +5,7 @@ import json
 import logging
 import re
 import shlex
+import shutil
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -53,6 +54,9 @@ def run_tests(
         raise RunnerError("No test_command configured or detected.")
 
     cmd = _build_command(cfg.test_command, test_path)
+    resolved = shutil.which(cmd[0])
+    if resolved:
+        cmd = [resolved, *cmd[1:]]
     try:
         completed = subprocess.run(
             cmd,
@@ -299,6 +303,12 @@ def generate_with_healing(
                     output=output,
                 )
             )
+
+            if exit_code == 127:
+                logger.warning(
+                    "Aborting retries for %s: test executable not found.", ctx.target_test_path
+                )
+                break
 
             if exit_code == 0 and full_suite:
                 suite_code, suite_out = run_tests(repo_root, None, cfg)

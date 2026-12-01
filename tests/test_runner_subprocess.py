@@ -49,3 +49,21 @@ def test_run_tests_timeout_and_missing_executable(tmp_path: Path) -> None:
 def test_run_tests_without_command_raises_runner_error(tmp_path: Path) -> None:
     with pytest.raises(RunnerError, match="No test_command"):
         run_tests(tmp_path, None, Config())
+
+
+def test_run_tests_resolves_executable_via_shutil_which(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import shutil
+
+    test_file = tmp_path / "sample.py"
+    test_file.write_text("print('RESOLVED_OK')\n", encoding="utf-8")
+
+    monkeypatch.setattr(
+        shutil, "which", lambda name: sys.executable if name == "fake-flutter" else None
+    )
+    cfg = Config(test_command="fake-flutter {test_path}")
+    code, out = run_tests(tmp_path, Path("sample.py"), cfg)
+    assert code == 0
+    assert out == "RESOLVED_OK"
