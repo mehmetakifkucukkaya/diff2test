@@ -1,41 +1,38 @@
 # diff2test
 
-> 🚧 **Work in progress** — active MVP development.
+English | [Türkçe](README.tr.md)
 
-Diff-driven, style-cloning, self-healing unit test generator (CLI & Composite GitHub Action).
+[![CI](https://github.com/mehmetakifkucukkaya/diff2test/actions/workflows/ci.yml/badge.svg)](https://github.com/mehmetakifkucukkaya/diff2test/actions/workflows/ci.yml)
+[![PyPI version](https://img.shields.io/pypi/v/diff-to-test.svg)](https://pypi.org/project/diff-to-test/)
+[![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/downloads/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
-## Planned Features
+**diff2test** is an open-source Python CLI and Composite GitHub Action that analyzes your `git diff`, learns your repository's existing test style via few-shot cloning, generates unit or widget tests for changed code, and verifies them with a self-healing retry loop before keeping or reporting anything.
 
-- **Git Diff Analysis & Smart Filtering:** Extracts changed source files and symbols while skipping lockfiles, migrations, and generated code.
-- **Style Cloning:** Reads existing tests in the repository to match your test framework, mocking library, and naming conventions.
-- **Multi-LLM Support:** GitHub Models (`GITHUB_TOKEN` default), BYOK (`OpenAI`, `Gemini`, `Groq`, `DeepSeek`, `LiteLLM`), and local `Ollama`.
-- **Self-Healing Loop:** Runs generated tests in your environment and feeds failures back to the model (up to 3 retries), with guards against hollow tests or deleted assertions.
-- **CLI & Composite GitHub Action:** Run locally via `diff2test generate` or in PRs (`comment` / `commit` mode).
+## How It Works
 
-## Local Development
+1. **Diff & Filter:** Extracts changed source files from `git diff` (ignoring lockfiles, generated code, docs, and existing tests) and identifies modified symbols.
+2. **Few-Shot Style Cloning:** Finds the closest existing tests in your repository so generated tests match your imports, fixtures, mocks, and naming conventions.
+3. **Self-Healing Verification:** Writes the generated test transactionally, runs your project's test command, and feeds failures back into the LLM (up to `max_retries`) while guarding against hollow tests (`assert True`, skipped tests, or dropped assertions).
+4. **Safe Delivery:** Keeps only passing tests locally, or posts/updates a single PR report comment (`comment` mode) or commits with `[skip ci]` + `Generated-By: diff2test` (`commit` mode).
 
-```bash
-python -m venv .venv
-# Linux/macOS: source .venv/bin/activate
-# Windows PowerShell: .\.venv\Scripts\Activate.ps1
+## Why diff2test?
 
-pip install -e ".[dev]"
-diff2test --version
-pytest
-```
+| Capability | **diff2test** | Manual Writing | Generic AI Chat |
+|---|---|---|---|
+| Scoped to actual PR / `git diff` | Yes | Manual | Manual copy-paste |
+| Clones repo's existing test style | Yes (few-shot) | Yes | Rarely |
+| Runs test suite & self-heals failures | Yes (up to 3x) | Manual | No |
+| Hollow-test & assertion-drop guards | Yes | N/A | No |
+| Zero-config GitHub Actions (`GITHUB_TOKEN`) | Yes (GitHub Models) | N/A | Requires external setup |
+| Never overwrites existing test files | Yes | Manual | Risky |
 
-## GitHub Actions Permissions
+## Documentation
 
-When using `diff2test` with the default GitHub Models provider (`GITHUB_TOKEN`), grant the workflow job these permissions:
-
-```yaml
-permissions:
-  contents: write       # Commit generated tests to PR branches (when mode: commit)
-  pull-requests: write  # Post or update the PR report comment
-  models: read          # Call GitHub Models inference API
-```
-
-> **Tip:** Use `fetch-depth: 0` with `actions/checkout@v4` for the fastest merge-base diffing. If `fetch-depth: 1` (shallow clone) is used, `diff2test` automatically fetches the base branch as a fallback. When using `mode: commit`, also pass `ref: ${{ github.head_ref }}` to `actions/checkout@v4` so the PR branch is checked out cleanly.
+- [Configuration Reference](docs/configuration.md)
+- [Writing Custom Profiles](docs/writing-profiles.md)
+- [Contributing Guide](CONTRIBUTING.md)
+- [Security Policy](SECURITY.md)
 
 ## License
 
