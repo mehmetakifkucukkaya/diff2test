@@ -198,6 +198,31 @@ def render_pr_comment(results: list[GenerationResult]) -> str:
     return "\n".join(lines) + "\n"
 
 
+def render_error_comment(message: str) -> str:
+    """Render a Markdown PR comment explaining a non-fatal diff2test failure."""
+    lines = [
+        COMMENT_MARKER,
+        "## diff2test Report",
+        "",
+        f"> **Warning:** {message.strip()}",
+        "",
+    ]
+    return "\n".join(lines)
+
+
+def _upsert_comment(
+    api: GitHubRestClient,
+    repo: str,
+    pr_number: int,
+    body: str,
+) -> dict[str, Any]:
+    existing = api.list_issue_comments(repo, pr_number)
+    for comment in existing:
+        if COMMENT_MARKER in str(comment.get("body") or ""):
+            return api.update_issue_comment(repo, int(comment["id"]), body)
+    return api.create_issue_comment(repo, pr_number, body)
+
+
 def post_or_update_comment(
     pr: PRContext,
     results: list[GenerationResult],
@@ -206,12 +231,18 @@ def post_or_update_comment(
 ) -> dict[str, Any]:
     """Create or update the single diff2test report comment on ``pr``."""
     api = client or GitHubRestClient(token=pr.token, api_url=pr.api_url)
-    body = render_pr_comment(results)
-    existing = api.list_issue_comments(pr.repo, pr.pr_number)
-    for comment in existing:
-        if COMMENT_MARKER in str(comment.get("body") or ""):
-            return api.update_issue_comment(pr.repo, int(comment["id"]), body)
-    return api.create_issue_comment(pr.repo, pr.pr_number, body)
+    return _upsert_comment(api, pr.repo, pr.pr_number, render_pr_comment(results))
+
+
+def post_or_update_error_comment(
+    pr: PRContext,
+    message: str,
+    *,
+    client: GitHubRestClient | None = None,
+) -> dict[str, Any]:
+    """Create or update the single diff2test comment with an error/rate-limit notice."""
+    api = client or GitHubRestClient(token=pr.token, api_url=pr.api_url)
+    return _upsert_comment(api, pr.repo, pr.pr_number, render_error_comment(message))
 
 
 def _run_git_cmd(repo_root: Path, args: list[str]) -> str:

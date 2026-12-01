@@ -1,5 +1,6 @@
 """Multi-provider LLM client abstraction."""
 
+import contextlib
 import importlib
 import os
 import re
@@ -79,11 +80,19 @@ class OpenAICompatibleClient:
                     raise LLMError(f"Network error calling {url}: {exc}") from exc
 
                 if response.status_code == 429:
+                    retry_after = response.headers.get("Retry-After")
+                    retry_hint = f" Retry-After: {retry_after}s." if retry_after else ""
                     last_error = LLMRateLimitError(
-                        f"Rate limit (429) from {url}: {response.text[:200]}"
+                        f"Rate limit (429) from {url}:{retry_hint} "
+                        f"Wait and retry, switch 'model', or configure a BYOK provider. "
+                        f"Details: {response.text[:200]}"
                     )
                     if attempt < self.max_attempts:
-                        self._sleep(float(2 ** (attempt - 1)))
+                        delay = float(2 ** (attempt - 1))
+                        if retry_after:
+                            with contextlib.suppress(ValueError):
+                                delay = min(max(float(retry_after), delay), 30.0)
+                        self._sleep(delay)
                         continue
                     raise last_error
 

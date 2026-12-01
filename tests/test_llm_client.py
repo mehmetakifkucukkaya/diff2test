@@ -251,3 +251,31 @@ def test_default_config_selects_github_models_with_token_and_respects_model_over
     overridden = create_client(Config(model="openai/gpt-4.1"), environ={"GITHUB_TOKEN": "ghs_123"})
     assert isinstance(overridden, OpenAICompatibleClient)
     assert overridden.model == "openai/gpt-4.1"
+
+
+def test_rate_limit_error_includes_retry_after_and_guidance() -> None:
+    import httpx
+
+    from diff2test.llm_client import LLMRateLimitError, OpenAICompatibleClient
+    from diff2test.models import Message
+
+    sleeps: list[float] = []
+    client = OpenAICompatibleClient(
+        base_url="https://models.github.ai/inference",
+        model="openai/gpt-4o-mini",
+        max_attempts=2,
+        transport=httpx.MockTransport(
+            lambda _: httpx.Response(
+                429,
+                headers={"Retry-After": "4"},
+                text="Too many requests",
+            )
+        ),
+        sleep_fn=sleeps.append,
+    )
+
+    with pytest.raises(LLMRateLimitError, match="Retry-After: 4s") as exc_info:
+        client.complete([Message(role="user", content="hi")])
+
+    assert "BYOK" in str(exc_info.value)
+    assert sleeps == [4.0]

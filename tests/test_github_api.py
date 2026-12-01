@@ -143,3 +143,40 @@ def test_publish_pr_results_falls_back_to_comment_on_fork_pr(
     assert used_mode == "comment"
     assert called_commit is False
     assert "fork" in caplog.text.lower()
+
+
+def test_post_or_update_error_comment_upserts_warning() -> None:
+    from diff2test.github_api import COMMENT_MARKER, post_or_update_error_comment
+    from diff2test.models import PRContext
+
+    pr = PRContext(
+        repo="owner/repo",
+        pr_number=5,
+        base_ref="main",
+        base_sha="a",
+        head_ref="feat/x",
+        head_sha="b",
+        head_repo="owner/repo",
+        actor="octocat",
+        token="tok",
+    )
+    posted: list[tuple[str, str, str]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET":
+            return httpx.Response(
+                200,
+                json=[{"id": 99, "body": f"{COMMENT_MARKER}\nold report"}],
+            )
+        posted.append((request.method, request.url.path, request.content.decode("utf-8")))
+        return httpx.Response(200, json={"id": 99, "body": "updated"})
+
+    client = GitHubRestClient(token="tok", transport=httpx.MockTransport(handler))
+    post_or_update_error_comment(pr, "Rate limit (429) from GitHub Models.", client=client)
+
+    assert len(posted) == 1
+    method, path, payload = posted[0]
+    assert method == "PATCH"
+    assert path == "/repos/owner/repo/issues/comments/99"
+    assert "Rate limit (429)" in payload
+    assert COMMENT_MARKER in payload
