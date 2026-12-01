@@ -1,0 +1,19 @@
+name: python-fastapi
+language: python
+framework: pytest
+test_dir: tests
+test_file_pattern: "test_{stem}.py"
+example_globs:
+  - "tests/**/test_*.py"
+  - "tests/test_*.py"
+instructions: |
+  - Use pytest style (plain functions `def test_*():` and `assert`), never `unittest.TestCase`.
+  - Use `fastapi.testclient.TestClient` for FastAPI route tests when FastAPI is present in the project.
+  - Reuse fixtures from `conftest.py` or `tmp_path` / `monkeypatch` instead of touching real external services or files.
+  - Use `pytest.raises(...)` to verify error paths, validation errors (422), and edge cases (`None`, empty inputs).
+forbidden_patterns:
+  - "assert True"
+  - "pytest.skip"
+  - "@pytest.mark.skip"
+  - "@pytest.mark.xfail"
+min_assertions: 1

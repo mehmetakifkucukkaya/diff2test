@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from diff2test.profiles import ProfileError, list_profiles, load_profile
+from diff2test.profiles import ProfileError, list_profiles, load_profile, select_profile
 
 
 def _write_profile(directory: Path, name: str, content: str) -> Path:
@@ -106,3 +106,12 @@ min_assertions: 3
     overridden = load_profile("generic", repo_root=tmp_path)
     assert overridden.test_dir == "custom_tests"
     assert overridden.min_assertions == 3
+
+
+def test_load_builtin_python_fastapi_and_select_profile() -> None:
+    profile = load_profile("python-fastapi")
+    assert profile.language == "python"
+    assert profile.framework == "pytest"
+    assert profile.test_file_pattern == "test_{stem}.py"
+    assert "pytest.skip" in profile.forbidden_patterns
+    assert select_profile("pytest").name == "python-fastapi"
