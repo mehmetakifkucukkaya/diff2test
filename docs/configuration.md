@@ -1,0 +1,103 @@
+# Configuration Reference
+
+## Precedence Order
+
+`diff2test` resolves configuration from highest to lowest priority:
+
+1. **CLI flags / GitHub Action `with:` inputs** (when explicitly provided)
+2. **Environment variables** (`DIFF2TEST_*`)
+3. **`.diff2test.yml`** at the repository root
+4. **Framework auto-detection** (`pyproject.toml`, `pubspec.yaml`, `package.json`, `go.mod`, `Cargo.toml`)
+5. **Built-in defaults**
+
+---
+
+## `.diff2test.yml` Schema
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `test_command` | `string \| null` | Auto-detected | Command template with `{test_path}` placeholder (e.g., `pytest {test_path} -q`). |
+| `framework` | `string \| null` | Auto-detected | Test framework (`pytest`, `flutter`, `npm`, `go`, `cargo`). |
+| `profile` | `string` | `auto` | Profile name (`auto` selects based on framework; set `generic` explicitly to force `generic`). |
+| `provider` | `string` | `github` | LLM provider (`github`, `openai`, `anthropic`, `deepseek`, `ollama`, `litellm`, `openai-compatible`). |
+| `model` | `string \| null` | Provider default | Model identifier (e.g., `openai/gpt-4o-mini`, `deepseek-chat`, `qwen2.5-coder:14b`). |
+| `base_ref` | `string` | `origin/main` | Base git ref used to compute the diff. |
+| `max_files` | `int` | `5` | Maximum number of changed source files processed per run (`>= 1`). |
+| `max_diff_lines` | `int` | `500` | Maximum diff lines per file before skipping (`>= 1`). |
+| `max_retries` | `int` | `3` | Maximum self-healing retry attempts per file (`>= 1`). |
+| `test_timeout_sec` | `int` | `300` | Subprocess timeout in seconds when running tests (`>= 1`). |
+| `exclude` | `list[string]` | `[]` | Additional glob patterns excluded from test generation. |
+| `extra_instructions` | `string` | `""` | Extra prompt instructions appended for the LLM. |
+| `output_mode` | `string` | `local` | Output mode (`local`, `comment`, `commit`). |
+
+---
+
+## GitHub Action Inputs & Outputs
+
+### Inputs
+
+| Input | Default | Description |
+|---|---|---|
+| `mode` | `comment` | Result publishing mode: `comment` or `commit`. |
+| `provider` | `""` | LLM provider (falls back to `.diff2test.yml` or `github`). |
+| `model` | `""` | Optional LLM model override. |
+| `api-key` | `""` | Optional BYOK API key (`DIFF2TEST_API_KEY`). |
+| `github-token` | `${{ github.token }}` | GitHub token for GitHub Models and PR comments/commits. |
+| `test-command` | `""` | Optional test command overriding auto-detection. |
+| `max-files` | `""` | Max files per run (falls back to `.diff2test.yml` or `5`). |
+| `max-retries` | `""` | Max retries per file (falls back to `.diff2test.yml` or `3`). |
+| `python-version` | `3.12` | Python version used inside the isolated `diff2test` venv. |
+| `fail-on-error` | `false` | Fail the workflow step when generation or LLM calls fail. |
+| `version` | `""` | Optional `diff-to-test` PyPI version to install instead of the action source. |
+| `working-directory` | `.` | Repository working directory. |
+
+### Outputs
+
+| Output | Description |
+|---|---|
+| `generated-count` | Number of passing test files generated. |
+| `failed-count` | Number of source files that failed test generation. |
+| `report-path` | Path to the JSON generation report (`diff2test-report.json`). |
+
+---
+
+## Environment Variables
+
+- **Config overrides:** `DIFF2TEST_TEST_COMMAND`, `DIFF2TEST_FRAMEWORK`, `DIFF2TEST_PROFILE`, `DIFF2TEST_PROVIDER`, `DIFF2TEST_MODEL`, `DIFF2TEST_BASE_REF`, `DIFF2TEST_MAX_FILES`, `DIFF2TEST_MAX_DIFF_LINES`, `DIFF2TEST_MAX_RETRIES`, `DIFF2TEST_TEST_TIMEOUT_SEC`, `DIFF2TEST_EXCLUDE` (comma-separated), `DIFF2TEST_EXTRA_INSTRUCTIONS`, `DIFF2TEST_OUTPUT_MODE`.
+- **Credentials & endpoints:** `GITHUB_TOKEN` (GitHub Models), `DIFF2TEST_API_KEY` (generic BYOK override), `DIFF2TEST_BASE_URL` (for `openai-compatible`), `OPENAI_API_KEY`, `DEEPSEEK_API_KEY`.
+
+---
+
+## Provider Examples
+
+### GitHub Models (Default)
+
+```yaml
+provider: github
+model: openai/gpt-4o-mini
+```
+
+### OpenAI / DeepSeek
+
+```yaml
+provider: openai          # or: deepseek
+model: gpt-4o-mini        # or: deepseek-chat
+```
+
+Set `OPENAI_API_KEY`, `DEEPSEEK_API_KEY`, or `DIFF2TEST_API_KEY`.
+
+### Ollama (100% Local)
+
+```yaml
+provider: ollama
+model: qwen2.5-coder:14b
+```
+
+### Anthropic / Gemini via LiteLLM
+
+Install `pip install "diff-to-test[litellm]"` and configure:
+
+```yaml
+provider: litellm
+model: gemini/gemini-2.5-flash   # or: anthropic/claude-3-5-sonnet-latest
+```
