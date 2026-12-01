@@ -1,0 +1,75 @@
+name: diff2test
+description: Diff-driven, style-cloning, self-healing unit test generator for pull requests.
+author: diff2test contributors
+
+branding:
+  icon: check-circle
+  color: blue
+
+inputs:
+  mode:
+    description: "Result publishing mode: 'comment' or 'commit'."
+    required: false
+    default: comment
+  provider:
+    description: "LLM provider ('github', 'openai', 'anthropic', 'deepseek', 'ollama', 'litellm', 'openai-compatible')."
+    required: false
+    default: github
+  model:
+    description: "Optional LLM model identifier overriding the provider default."
+    required: false
+    default: ""
+  api-key:
+    description: "Optional BYOK API key for non-GitHub Models providers."
+    required: false
+    default: ""
+  github-token:
+    description: "GitHub token used for GitHub Models and PR comments/commits."
+    required: false
+    default: ${{ github.token }}
+  test-command:
+    description: "Optional test command template overriding auto-detection."
+    required: false
+    default: ""
+  max-files:
+    description: "Maximum number of changed files processed per run."
+    required: false
+    default: "5"
+  max-retries:
+    description: "Maximum self-healing retry attempts per file."
+    required: false
+    default: "3"
+  python-version:
+    description: "Python version used to install and run diff2test."
+    required: false
+    default: "3.12"
+  fail-on-error:
+    description: "Whether to fail the workflow step when test generation fails."
+    required: false
+    default: "false"
+  version:
+    description: "Optional diff-to-test PyPI version to install instead of the action source."
+    required: false
+    default: ""
+  working-directory:
+    description: "Repository working directory."
+    required: false
+    default: "."
+
+outputs:
+  generated-count:
+    description: "Number of passing test files generated."
+    value: ${{ steps.run-diff2test.outputs.generated-count }}
+  failed-count:
+    description: "Number of source files that failed test generation."
+    value: ${{ steps.run-diff2test.outputs.failed-count }}
+  report-path:
+    description: "Path to the JSON generation report."
+    value: ${{ steps.run-diff2test.outputs.report-path }}
+
+runs:
+  using: composite
+  steps:
+    - id: run-diff2test
+      shell: bash
+      run: echo "diff2test action definition"
