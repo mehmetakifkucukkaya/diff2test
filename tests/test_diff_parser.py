@@ -2,7 +2,9 @@
 
 from pathlib import Path
 
-from diff2test.git_handler import parse_diff
+import pytest
+
+from diff2test.git_handler import detect_language, parse_diff
 
 FIXTURE_PATH = Path(__file__).parent / "fixtures" / "diffs" / "sample.diff"
 
@@ -36,3 +38,27 @@ def test_parse_diff_extracts_added_modified_renamed_and_skips_deleted_binary() -
 
     renamed_hunk = changes[2].hunks[0]
     assert renamed_hunk.added_lines == ((2, "    # updated"),)
+
+
+@pytest.mark.parametrize(
+    ("path", "expected"),
+    [
+        ("src/app.py", "python"),
+        ("lib/main.dart", "dart"),
+        ("web/index.ts", "typescript"),
+        ("web/Button.tsx", "typescript"),
+        ("web/app.js", "javascript"),
+        ("web/App.jsx", "javascript"),
+        ("cmd/server.go", "go"),
+        ("src/lib.rs", "rust"),
+        ("README.md", ""),
+        ("Makefile", ""),
+    ],
+)
+def test_detect_language_by_extension(path: str, expected: str) -> None:
+    assert detect_language(path) == expected
+
+
+def test_parse_diff_populates_language() -> None:
+    changes = parse_diff(FIXTURE_PATH.read_text(encoding="utf-8"))
+    assert all(c.language == "python" for c in changes)

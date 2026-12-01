@@ -8,6 +8,23 @@ from diff2test.models import FileChange, Hunk
 
 _DIFF_HEADER_RE = re.compile(r"^diff --git a/(.+?) b/(.+)$")
 _HUNK_HEADER_RE = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
+_EXTENSION_LANGUAGE: dict[str, str] = {
+    ".py": "python",
+    ".dart": "dart",
+    ".ts": "typescript",
+    ".tsx": "typescript",
+    ".js": "javascript",
+    ".jsx": "javascript",
+    ".mjs": "javascript",
+    ".cjs": "javascript",
+    ".go": "go",
+    ".rs": "rust",
+}
+
+
+def detect_language(path: str) -> str:
+    """Return canonical language name from file extension, or empty string if unsupported."""
+    return _EXTENSION_LANGUAGE.get(Path(path).suffix.lower(), "")
 
 
 class GitError(RuntimeError):
@@ -127,6 +144,13 @@ def parse_diff(diff_text: str) -> list[FileChange]:
         if is_deleted or is_binary:
             continue
 
-        changes.append(FileChange(path=path, status=status, hunks=tuple(hunks)))
+        changes.append(
+            FileChange(
+                path=path,
+                status=status,
+                hunks=tuple(hunks),
+                language=detect_language(path),
+            )
+        )
 
     return changes
