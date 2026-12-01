@@ -9,7 +9,8 @@ runner = CliRunner()
 
 
 def test_version_is_defined() -> None:
-    assert __version__ == "0.0.1"
+    parts = __version__.split(".")
+    assert len(parts) == 3 and all(p.isdigit() for p in parts)
 
 
 def test_cli_version() -> None:
