@@ -2,6 +2,7 @@
 
 import importlib
 import os
+import re
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -241,3 +242,16 @@ def create_client(
         model=cfg.model or preset.default_model,
         api_key=resolved_key,
     )
+
+
+_FENCED_BLOCK_RE = re.compile(r"```[a-zA-Z0-9_+-]*\r?\n(.*?)```", re.DOTALL)
+
+
+def extract_code(response: str) -> str:
+    """Extract the primary fenced code block from an LLM response."""
+    if not response or not response.strip():
+        return ""
+    blocks = [match.group(1).strip() for match in _FENCED_BLOCK_RE.finditer(response)]
+    if blocks:
+        return max(blocks, key=len)
+    return response.strip()
