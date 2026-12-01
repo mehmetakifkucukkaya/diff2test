@@ -10,6 +10,7 @@ from typing import Any
 
 import httpx
 
+from diff2test.git_handler import detect_language
 from diff2test.models import GenerationResult, PRContext
 
 logger = logging.getLogger(__name__)
@@ -168,7 +169,14 @@ class GitHubRestClient:
             except httpx.TransportError as exc:
                 raise GitHubAPIError(f"GitHub API network error ({method} {url}): {exc}") from exc
 
-        if response.status_code in {403, 429} and "rate limit" in response.text.lower():
+        is_rate_limit = response.status_code == 429 or (
+            response.status_code == 403
+            and (
+                "rate limit" in response.text.lower()
+                or response.headers.get("x-ratelimit-remaining") == "0"
+            )
+        )
+        if is_rate_limit:
             raise GitHubAPIError(f"GitHub API rate limit exceeded ({response.status_code}).")
         if response.status_code >= 400:
             raise GitHubAPIError(
@@ -204,6 +212,13 @@ class GitHubRestClient:
 
 def render_pr_comment(results: list[GenerationResult]) -> str:
     """Render a Markdown PR comment summarizing test generation results."""
+    if not results:
+        return (
+            f"{COMMENT_MARKER}\n"
+            "## diff2test Report\n\n"
+            "No eligible changed source files found in diff.\n"
+        )
+
     lines = [
         COMMENT_MARKER,
         "## diff2test Report",
@@ -222,12 +237,13 @@ def render_pr_comment(results: list[GenerationResult]) -> str:
         lines.append("")
         lines.append("### Generated Tests")
         for res in passed:
+            lang = detect_language(res.test_path)
             lines.extend(
                 [
                     "",
                     f"<details><summary><code>{res.test_path}</code></summary>",
                     "",
-                    "```",
+                    f"```{lang}",
                     res.final_code.strip() if res.final_code else "",
                     "```",
                     "",
@@ -357,7 +373,7 @@ def commit_and_push(
     )
 
     if push:
-        push_args = ["push", "origin", branch] if branch else ["push"]
+        push_args = ["push", "origin", f"HEAD:refs/heads/{branch}"] if branch else ["push"]
         _run_git_cmd(repo_root, push_args)
 
     logger.info("Committed %d passing test file(s).", len(passing_paths))

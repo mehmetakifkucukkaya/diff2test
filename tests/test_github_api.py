@@ -180,3 +180,49 @@ def test_post_or_update_error_comment_upserts_warning() -> None:
     assert path == "/repos/owner/repo/issues/comments/99"
     assert "Rate limit (429)" in payload
     assert COMMENT_MARKER in payload
+
+
+def test_render_pr_comment_empty_and_language_fence() -> None:
+    from diff2test.github_api import COMMENT_MARKER, render_pr_comment
+    from diff2test.models import GenerationResult
+
+    empty_comment = render_pr_comment([])
+    assert COMMENT_MARKER in empty_comment
+    assert "No eligible changed source files" in empty_comment
+    assert "|---|---|" not in empty_comment
+
+    py_comment = render_pr_comment(
+        [
+            GenerationResult(
+                source_path="src/app.py",
+                test_path="tests/test_app.py",
+                success=True,
+                final_code="def test_ok():\n    assert 1 == 1\n",
+            )
+        ]
+    )
+    assert "```python\ndef test_ok():" in py_comment
+
+
+def test_github_rest_client_detects_429_and_403_header_rate_limit() -> None:
+    from diff2test.github_api import GitHubAPIError
+
+    c429 = GitHubRestClient(
+        token="tok",
+        transport=httpx.MockTransport(lambda _: httpx.Response(429, text="slow down")),
+    )
+    with pytest.raises(GitHubAPIError, match="rate limit"):
+        c429.list_issue_comments("owner/repo", 1)
+
+    c403 = GitHubRestClient(
+        token="tok",
+        transport=httpx.MockTransport(
+            lambda _: httpx.Response(
+                403,
+                headers={"X-RateLimit-Remaining": "0"},
+                text="forbidden",
+            )
+        ),
+    )
+    with pytest.raises(GitHubAPIError, match="rate limit"):
+        c403.list_issue_comments("owner/repo", 1)

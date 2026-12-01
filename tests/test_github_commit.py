@@ -55,3 +55,34 @@ def test_commit_and_push_only_passing_tests_to_bare_remote(tmp_path: Path) -> No
     files_in_commit = _git(bare, "show", "--name-only", "--format=", "feat/calc")
     assert "tests/test_ok.py" in files_in_commit
     assert "tests/test_fail.py" not in files_in_commit
+
+
+def test_commit_and_push_succeeds_from_detached_head(tmp_path: Path) -> None:
+    bare = tmp_path / "remote.git"
+    bare.mkdir()
+    _git(bare, "init", "--bare", "-b", "main")
+
+    work = tmp_path / "work"
+    _git(tmp_path, "clone", str(bare), str(work))
+    _git(work, "config", "user.name", "Dev")
+    _git(work, "config", "user.email", "dev@example.com")
+    (work / "README.md").write_text("hi\n", encoding="utf-8")
+    _git(work, "add", "README.md")
+    _git(work, "commit", "-m", "initial")
+    _git(work, "push", "-u", "origin", "main")
+
+    _git(work, "checkout", "-b", "feat/detached")
+    _git(work, "push", "-u", "origin", "feat/detached")
+    _git(work, "checkout", "--detach", "HEAD")
+
+    (work / "tests").mkdir()
+    (work / "tests" / "test_det.py").write_text("def test_det(): assert 1 == 1\n", encoding="utf-8")
+
+    committed = commit_and_push(
+        work,
+        [GenerationResult(source_path="src/det.py", test_path="tests/test_det.py", success=True)],
+        branch="feat/detached",
+    )
+    assert committed == ["tests/test_det.py"]
+    files_in_commit = _git(bare, "show", "--name-only", "--format=", "feat/detached")
+    assert "tests/test_det.py" in files_in_commit
