@@ -1,1 +1,85 @@
 """Core data models for diff2test."""
+
+from dataclasses import dataclass, field
+
+
+@dataclass(frozen=True)
+class Message:
+    """Chat message sent to an LLM provider."""
+
+    role: str
+    content: str
+
+
+@dataclass(frozen=True)
+class Config:
+    """Resolved runtime configuration for diff2test."""
+
+    test_command: str | None = None
+    framework: str | None = None
+    profile: str = "generic"
+    provider: str = "github"
+    model: str | None = None
+    base_ref: str = "origin/main"
+    max_files: int = 5
+    max_diff_lines: int = 500
+    max_retries: int = 3
+    test_timeout_sec: int = 300
+    exclude: tuple[str, ...] = ()
+    extra_instructions: str = ""
+    output_mode: str = "local"
+
+
+@dataclass(frozen=True)
+class Hunk:
+    """Single diff hunk with added lines."""
+
+    old_start: int
+    old_len: int
+    new_start: int
+    new_len: int
+    added_lines: tuple[tuple[int, str], ...] = ()
+
+
+@dataclass(frozen=True)
+class FileChange:
+    """Parsed source file change extracted from git diff."""
+
+    path: str
+    status: str
+    hunks: tuple[Hunk, ...] = ()
+    language: str = ""
+    changed_symbols: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class TestContext:
+    """Context assembled for generating or fixing tests for one file."""
+
+    source_file: FileChange
+    source_code: str
+    example_tests: tuple[tuple[str, str], ...]
+    target_test_path: str
+    profile_instructions: str
+
+
+@dataclass
+class Attempt:
+    """Result of a single test generation or self-healing attempt."""
+
+    number: int
+    test_code: str
+    exit_code: int
+    output: str
+    guard_violations: list[str] = field(default_factory=list)
+
+
+@dataclass
+class GenerationResult:
+    """Final outcome of test generation for a single source file."""
+
+    source_path: str
+    test_path: str
+    success: bool
+    attempts: list[Attempt] = field(default_factory=list)
+    final_code: str | None = None
