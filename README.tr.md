@@ -78,6 +78,19 @@ diff2test generate --base origin/main
 diff2test init
 ```
 
+## SSS ve Sınırlamalar
+
+- **Gizlilik — LLM'e hangi kodlar gönderilir?**
+  Yalnızca filtrelenmiş `git diff`, değişen kaynak dosya(lar) ve en fazla 2 benzer mevcut test dosyası seçtiğiniz sağlayıcıya gönderilir. %100 yerel ve ağsız kullanım için `provider: ollama` kullanabilirsiniz.
+- **Maliyet:**
+  Varsayılan `github` sağlayıcısı `GITHUB_TOKEN` üzerinden GitHub Models kullanır (GitHub Models kota/hız limitlerine tabidir). İstediğiniz zaman BYOK sağlayıcılarına (`openai`, `deepseek`, `litellm`, `ollama`) geçebilirsiniz.
+- **Desteklenen Diller ve Framework'ler:**
+  `pytest` (`python-fastapi` / `generic`), `flutter test` (`flutter-widget`), `npm test`, `go test` ve `cargo test` otomatik algılanır. Yeni framework'ler [özel YAML profilleri](docs/writing-profiles.md) ile eklenebilir.
+- **Bilinen Sınırlamalar ve Sorun Giderme:**
+  - **Hız limitleri (`429`):** Varsayılan `fail-on-error: false` sayesinde kota aşımında PR kırılmaz, uyarı yorumu bırakılır. Gerekirse `model` değiştirin veya BYOK `api-key` tanımlayın.
+  - **Fork PR'ları:** Fork'tan açılan PR'larda yazma izni olmadığı için `mode: commit` otomatik olarak `mode: comment` moduna düşer.
+  - **Shallow clone:** `fetch-depth: 0` önerilir; `fetch-depth: 1` kullanılırsa `diff2test` taban dalını otomatik fetch eder.
+
 ## Dokümantasyon
 
 - [Konfigürasyon Referansı](docs/configuration.md)
