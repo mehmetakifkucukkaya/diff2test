@@ -24,6 +24,7 @@ from diff2test.llm_client import LLMError
 from diff2test.pipeline import collect_changes, run_pipeline
 from diff2test.profiles import ProfileError, select_profile
 from diff2test.runner import RunnerError, serialize_results
+from diff2test.summary import count_results, format_summary_line
 
 app = typer.Typer(
     name="diff2test",
@@ -63,7 +64,7 @@ def _print_summary(results: list, *, json_output: bool) -> None:
         return
 
     if not results:
-        typer.echo("No eligible changed source files found in diff.")
+        typer.echo(format_summary_line(results))
         return
 
     for res in results:
@@ -71,9 +72,7 @@ def _print_summary(results: list, *, json_output: bool) -> None:
         tries = len(res.attempts)
         typer.echo(f"[{status}] {res.source_path} -> {res.test_path} (attempts: {tries})")
 
-    passed = sum(1 for r in results if r.success)
-    failed = len(results) - passed
-    typer.echo(f"Summary: {passed} passed, {failed} failed (total {len(results)}).")
+    typer.echo(format_summary_line(results))
 
 
 @app.command()
@@ -377,8 +376,7 @@ def ci(
             if fail_on_error:
                 raise typer.Exit(code=1) from exc
 
-    generated_count = sum(1 for r in results if r.success)
-    failed_count = len(results) - generated_count
+    generated_count, failed_count = count_results(results)
     _write_github_output(
         {
             "generated-count": str(generated_count),
