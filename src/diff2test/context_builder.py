@@ -175,3 +175,49 @@ def read_truncated(path: Path, max_lines: int = 200) -> str:
     if len(lines) <= max_lines:
         return text
     return "\n".join(lines[:max_lines]) + "\n... [truncated]"
+
+
+_IMPORT_PREFIXES = ("import ", "from ", "package ", "use ", "const ", "require(")
+
+
+def collect_source_context(repo_root: Path, change: FileChange, max_lines: int = 400) -> str:
+    """Collect full source code or windowed hunks + imports when the file is large."""
+    source_path = repo_root / change.path
+    if not source_path.is_file():
+        return ""
+
+    raw = source_path.read_text(encoding="utf-8", errors="replace")
+    lines = raw.splitlines()
+
+    if len(lines) <= max_lines:
+        content = raw
+    else:
+        changed_lines = {line_no for hunk in change.hunks for line_no, _ in hunk.added_lines}
+        selected: set[int] = set()
+        for idx, line in enumerate(lines, start=1):
+            if line.lstrip().startswith(_IMPORT_PREFIXES):
+                selected.add(idx)
+        for line_no in changed_lines:
+            start = max(1, line_no - 25)
+            end = min(len(lines), line_no + 25)
+            selected.update(range(start, end + 1))
+
+        if not selected:
+            selected.update(range(1, min(len(lines), max_lines) + 1))
+
+        chunks: list[str] = []
+        prev = 0
+        for idx in sorted(selected):
+            if prev and idx > prev + 1:
+                chunks.append("...")
+            chunks.append(f"{idx}: {lines[idx - 1]}")
+            prev = idx
+        content = "\n".join(chunks)
+
+    if change.language == "python":
+        conftest_path = repo_root / "tests" / "conftest.py"
+        if conftest_path.is_file():
+            conftest_text = read_truncated(conftest_path, max_lines=100)
+            content = f"{content}\n\n# --- tests/conftest.py ---\n{conftest_text}"
+
+    return content
