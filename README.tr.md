@@ -9,6 +9,10 @@
 
 **diff2test**, `git diff` çıktısını analiz eden, mevcut testlerinizi few-shot örnekleme ile inceleyip projenizin test stilini öğrenen, değişen kod için birim/widget testleri üreten ve bunları kendi kendini düzelten (self-healing) doğrulama döngüsüyle test eden açık kaynaklı bir Python CLI ve Composite GitHub Action aracıdır.
 
+![diff2test CLI demosu](docs/assets/cli-demo.gif)
+
+> Canlı bir PR örneğini [mehmetakifkucukkaya/diff2test-demo](https://github.com/mehmetakifkucukkaya/diff2test-demo) deposunda inceleyebilirsiniz ([Demo PR #1](https://github.com/mehmetakifkucukkaya/diff2test-demo/pull/1)).
+
 ## Nasıl Çalışır?
 
 1. **Diff & Filtreleme:** `git diff` üzerinden değişen kaynak dosyalarını çıkarır (lockfile, üretilmiş kod, doküman ve mevcut testleri hariç tutar) ve değişen sembolleri bulur.

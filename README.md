@@ -9,6 +9,10 @@ English | [Türkçe](README.tr.md)
 
 **diff2test** is an open-source Python CLI and Composite GitHub Action that analyzes your `git diff`, learns your repository's existing test style via few-shot cloning, generates unit or widget tests for changed code, and verifies them with a self-healing retry loop before keeping or reporting anything.
 
+![diff2test CLI demo](docs/assets/cli-demo.gif)
+
+> See it in action on a live pull request in [mehmetakifkucukkaya/diff2test-demo](https://github.com/mehmetakifkucukkaya/diff2test-demo) ([Demo PR #1](https://github.com/mehmetakifkucukkaya/diff2test-demo/pull/1)).
+
 ## How It Works
 
 1. **Diff & Filter:** Extracts changed source files from `git diff` (ignoring lockfiles, generated code, docs, and existing tests) and identifies modified symbols.
