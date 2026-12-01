@@ -3,7 +3,7 @@
 import re
 from pathlib import Path, PurePosixPath
 
-from diff2test.models import Config, FileChange, Message, TestContext
+from diff2test.models import Attempt, Config, FileChange, Message, TestContext
 from diff2test.profiles import Profile, load_profile, select_profile
 from diff2test.prompts import load_prompt
 
@@ -285,5 +285,34 @@ def build_generation_prompt(ctx: TestContext) -> list[Message]:
         diff_lines=_format_diff_lines(ctx.source_file),
         source_code=ctx.source_code,
         example_tests=_format_example_tests(ctx.example_tests),
+    )
+    return [system_msg, Message(role="user", content=user_content.strip())]
+
+
+def _tail_lines(text: str, max_lines: int) -> str:
+    lines = text.splitlines()
+    if len(lines) <= max_lines:
+        return text
+    return "... [earlier output truncated]\n" + "\n".join(lines[-max_lines:])
+
+
+def build_fix_prompt(
+    ctx: TestContext,
+    attempt: Attempt,
+    max_output_lines: int = 150,
+) -> list[Message]:
+    """Render system and user messages for fixing a failed test attempt."""
+    system_msg = Message(role="system", content=load_prompt("system").strip())
+    violations = ", ".join(attempt.guard_violations) or "(none)"
+    user_template = load_prompt("fix")
+    user_content = user_template.format(
+        attempt_number=attempt.number,
+        target_test_path=ctx.target_test_path,
+        source_path=ctx.source_file.path,
+        exit_code=attempt.exit_code,
+        guard_violations=violations,
+        previous_code=attempt.test_code,
+        error_output=_tail_lines(attempt.output, max_output_lines),
+        source_code=ctx.source_code,
     )
     return [system_msg, Message(role="user", content=user_content.strip())]

@@ -2,8 +2,8 @@
 
 from pathlib import Path
 
-from diff2test.context_builder import build_context, build_generation_prompt
-from diff2test.models import Config, FileChange, Hunk
+from diff2test.context_builder import build_context, build_fix_prompt, build_generation_prompt
+from diff2test.models import Attempt, Config, FileChange, Hunk, TestContext
 
 
 def test_build_context_and_generation_prompt(tmp_path: Path) -> None:
@@ -42,3 +42,32 @@ def test_build_context_and_generation_prompt(tmp_path: Path) -> None:
     assert "+2:     return a + b" in user
     assert "test_existing" in user
     assert "Always test negative numbers." in user
+
+
+def test_build_fix_prompt_truncates_output_tail_and_includes_guards() -> None:
+    change = FileChange(path="src/app.py", status="M", language="python")
+    ctx = TestContext(
+        source_file=change,
+        source_code="def fn(): return 1\n",
+        example_tests=(),
+        target_test_path="tests/test_app.py",
+        profile_instructions="Use pytest.",
+    )
+    long_output = "\n".join(f"log_line_{i}" for i in range(1, 201))
+    attempt = Attempt(
+        number=1,
+        test_code="def test_fn(): assert False",
+        exit_code=1,
+        output=long_output,
+        guard_violations=["forbidden pattern: assert True"],
+    )
+
+    messages = build_fix_prompt(ctx, attempt, max_output_lines=20)
+    assert [m.role for m in messages] == ["system", "user"]
+    user = messages[1].content
+    assert "attempt (#1)" in user
+    assert "forbidden pattern: assert True" in user
+    assert "def test_fn(): assert False" in user
+    assert "log_line_200" in user
+    assert "log_line_1\n" not in user
+    assert "... [earlier output truncated]" in user
