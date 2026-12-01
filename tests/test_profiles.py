@@ -78,3 +78,31 @@ def test_invalid_profile_yaml_raises_profile_error(tmp_path: Path, content: str)
     _write_profile(tmp_path / ".diff2test" / "profiles", "broken", content)
     with pytest.raises(ProfileError):
         load_profile("broken", repo_root=tmp_path)
+
+
+def test_load_builtin_generic_and_local_override(tmp_path: Path) -> None:
+    builtin = load_profile("generic")
+    assert builtin.name == "generic"
+    assert builtin.min_assertions == 1
+
+    _write_profile(
+        tmp_path / ".diff2test" / "profiles",
+        "generic",
+        """
+name: generic
+language: generic
+framework: generic
+test_dir: custom_tests
+test_file_pattern: "test_{stem}.py"
+example_globs:
+  - "custom_tests/**"
+instructions: "Custom local generic override."
+forbidden_patterns:
+  - "assert True"
+min_assertions: 3
+""".strip(),
+    )
+
+    overridden = load_profile("generic", repo_root=tmp_path)
+    assert overridden.test_dir == "custom_tests"
+    assert overridden.min_assertions == 3

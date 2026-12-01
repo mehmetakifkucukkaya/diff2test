@@ -1,0 +1,17 @@
+name: generic
+language: generic
+framework: generic
+test_dir: tests
+test_file_pattern: "test_{stem}.*"
+example_globs:
+  - "tests/**"
+  - "test/**"
+instructions: |
+  - Mirror the test framework, mocking library, imports, and naming conventions from the provided example tests.
+  - Cover both happy paths and edge cases (null/None values, empty collections, boundary values, and error paths).
+  - Never invent or call functions, classes, or imports that do not exist in the source code.
+  - Every test must include meaningful assertions; never emit empty or trivially passing tests.
+forbidden_patterns:
+  - "assert True"
+  - "expect(true, isTrue)"
+min_assertions: 1
