@@ -1,12 +1,18 @@
 """Subprocess test runner, guards, and self-healing retry loop."""
 
 import ast
+import logging
 import re
 import shlex
 import subprocess
 from pathlib import Path
 
-from diff2test.models import Config
+from diff2test.context_builder import build_fix_prompt, build_generation_prompt
+from diff2test.llm_client import LLMClient, extract_code
+from diff2test.models import Attempt, Config, GenerationResult, TestContext
+from diff2test.profiles import Profile, select_profile
+
+logger = logging.getLogger(__name__)
 
 _ANSI_ESCAPE_RE = re.compile(r"\x1b\[[0-9;]*[mGKHF]")
 _DEFAULT_FORBIDDEN_PATTERNS: tuple[str, ...] = ("assert True",)
@@ -217,3 +223,94 @@ def check_guards(
             violations.append(f"assertion count decreased from {prev_assertions} to {assertions}")
 
     return violations
+
+
+def generate_with_healing(
+    repo_root: Path,
+    ctx: TestContext,
+    client: LLMClient,
+    cfg: Config,
+    *,
+    profile: Profile | None = None,
+    keep_failed: bool = False,
+) -> GenerationResult:
+    """Generate, guard-check, and run tests with up to ``cfg.max_retries`` attempts."""
+    active_profile = profile or select_profile(cfg.framework, repo_root=repo_root)
+    rel_test_path = Path(ctx.target_test_path)
+    attempts: list[Attempt] = []
+    previous_passing_guard_code: str | None = None
+
+    with TestFileTransaction(repo_root, rel_test_path, keep_on_failure=keep_failed) as tx:
+        for attempt_no in range(1, cfg.max_retries + 1):
+            messages = (
+                build_generation_prompt(ctx)
+                if attempt_no == 1
+                else build_fix_prompt(ctx, attempts[-1])
+            )
+            raw_reply = client.complete(messages)
+            code = extract_code(raw_reply)
+
+            violations = check_guards(
+                code,
+                previous_passing_guard_code,
+                ctx.source_file.language,
+                forbidden_patterns=active_profile.forbidden_patterns,
+                min_assertions=active_profile.min_assertions,
+            )
+
+            if violations:
+                logger.info(
+                    "Attempt %d/%d for %s failed guards: %s",
+                    attempt_no,
+                    cfg.max_retries,
+                    ctx.target_test_path,
+                    "; ".join(violations),
+                )
+                attempts.append(
+                    Attempt(
+                        number=attempt_no,
+                        test_code=code,
+                        exit_code=-1,
+                        output="",
+                        guard_violations=violations,
+                    )
+                )
+                continue
+
+            previous_passing_guard_code = code
+            tx.write(code)
+            exit_code, output = run_tests(repo_root, rel_test_path, cfg)
+
+            logger.info(
+                "Attempt %d/%d for %s exited with %d",
+                attempt_no,
+                cfg.max_retries,
+                ctx.target_test_path,
+                exit_code,
+            )
+            attempts.append(
+                Attempt(
+                    number=attempt_no,
+                    test_code=code,
+                    exit_code=exit_code,
+                    output=output,
+                )
+            )
+
+            if exit_code == 0:
+                tx.commit()
+                return GenerationResult(
+                    source_path=ctx.source_file.path,
+                    test_path=ctx.target_test_path,
+                    success=True,
+                    attempts=attempts,
+                    final_code=code,
+                )
+
+    return GenerationResult(
+        source_path=ctx.source_file.path,
+        test_path=ctx.target_test_path,
+        success=False,
+        attempts=attempts,
+        final_code=None,
+    )

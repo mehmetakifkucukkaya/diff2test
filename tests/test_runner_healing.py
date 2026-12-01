@@ -1,0 +1,81 @@
+"""Unit tests for the self-healing retry loop."""
+
+import sys
+from pathlib import Path
+
+from diff2test.models import Config, FileChange, TestContext
+from diff2test.runner import generate_with_healing
+from tests.fakes import FakeLLMClient
+
+
+def _pytest_cmd() -> str:
+    return f'"{Path(sys.executable).as_posix()}" -m pytest {{test_path}} -q'
+
+
+def _make_sample_repo(tmp_path: Path) -> TestContext:
+    src_dir = tmp_path / "src"
+    src_dir.mkdir()
+    (src_dir / "__init__.py").write_text("", encoding="utf-8")
+    (src_dir / "calc.py").write_text(
+        "def add(a: int, b: int) -> int:\n    return a + b\n", encoding="utf-8"
+    )
+    change = FileChange(path="src/calc.py", status="A", language="python", changed_symbols=("add",))
+    return TestContext(
+        source_file=change,
+        source_code="def add(a: int, b: int) -> int:\n    return a + b\n",
+        example_tests=(),
+        target_test_path="tests/test_calc.py",
+        profile_instructions="Use pytest.",
+    )
+
+
+def test_healing_succeeds_on_first_attempt(tmp_path: Path) -> None:
+    ctx = _make_sample_repo(tmp_path)
+    cfg = Config(framework="pytest", test_command=_pytest_cmd(), max_retries=3)
+    client = FakeLLMClient(
+        ["```python\nfrom src.calc import add\n\ndef test_add():\n    assert add(2, 3) == 5\n```"]
+    )
+
+    result = generate_with_healing(tmp_path, ctx, client, cfg)
+    assert result.success is True
+    assert len(result.attempts) == 1
+    assert (tmp_path / "tests" / "test_calc.py").is_file()
+    assert len(client.calls) == 1
+
+
+def test_healing_recovers_on_second_attempt_after_runtime_failure(tmp_path: Path) -> None:
+    ctx = _make_sample_repo(tmp_path)
+    cfg = Config(framework="pytest", test_command=_pytest_cmd(), max_retries=3)
+    client = FakeLLMClient(
+        [
+            "```python\nfrom src.calc import add\n\n"
+            "def test_add():\n    assert add(2, 3) == 999\n```",
+            "```python\nfrom src.calc import add\n\n"
+            "def test_add():\n    assert add(2, 3) == 5\n```",
+        ]
+    )
+
+    result = generate_with_healing(tmp_path, ctx, client, cfg)
+    assert result.success is True
+    assert len(result.attempts) == 2
+    assert result.attempts[0].exit_code != 0
+    assert result.attempts[1].exit_code == 0
+    assert (tmp_path / "tests" / "test_calc.py").is_file()
+
+
+def test_healing_recovers_after_guard_violation(tmp_path: Path) -> None:
+    ctx = _make_sample_repo(tmp_path)
+    cfg = Config(framework="pytest", test_command=_pytest_cmd(), max_retries=3)
+    client = FakeLLMClient(
+        [
+            "```python\ndef test_hollow():\n    assert True\n```",
+            "```python\nfrom src.calc import add\n\n"
+            "def test_add():\n    assert add(1, 1) == 2\n```",
+        ]
+    )
+
+    result = generate_with_healing(tmp_path, ctx, client, cfg)
+    assert result.success is True
+    assert len(result.attempts) == 2
+    assert result.attempts[0].guard_violations
+    assert result.attempts[1].guard_violations == []
