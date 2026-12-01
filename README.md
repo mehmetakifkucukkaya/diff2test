@@ -24,6 +24,17 @@ diff2test --version
 pytest
 ```
 
+## GitHub Actions Permissions
+
+When using `diff2test` with the default GitHub Models provider (`GITHUB_TOKEN`), grant the workflow job these permissions:
+
+```yaml
+permissions:
+  contents: write       # Commit generated tests to PR branches (when mode: commit)
+  pull-requests: write  # Post or update the PR report comment
+  models: read          # Call GitHub Models inference API
+```
+
 ## License
 
 MIT — see [LICENSE](LICENSE).
