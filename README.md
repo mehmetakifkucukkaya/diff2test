@@ -27,6 +27,57 @@ English | [Türkçe](README.tr.md)
 | Zero-config GitHub Actions (`GITHUB_TOKEN`) | Yes (GitHub Models) | N/A | Requires external setup |
 | Never overwrites existing test files | Yes | Manual | Risky |
 
+## Quick Start
+
+### GitHub Action (Zero-Secret Setup)
+
+Create `.github/workflows/diff2test.yml` in your repository. No external API key is needed when using the default **GitHub Models** provider (`models: read` permission):
+
+```yaml
+name: diff2test
+
+on:
+  pull_request:
+    types: [opened, synchronize]
+
+permissions:
+  contents: write       # Needed when mode: commit
+  pull-requests: write  # Needed to post/update the PR report comment
+  models: read          # Needed for GitHub Models inference via GITHUB_TOKEN
+
+jobs:
+  diff2test:
+    runs-on: ubuntu-latest
+    if: github.actor != 'github-actions[bot]'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          # For mode: commit, also add: ref: ${{ github.head_ref }}
+
+      - uses: mehmetakifkucukkaya/diff2test@v0
+        with:
+          mode: comment
+```
+
+### Local CLI
+
+```bash
+pip install diff-to-test
+# Optional: for Anthropic, Gemini, Bedrock, etc. via LiteLLM:
+# pip install "diff-to-test[litellm]"
+
+# Inspect detected framework, profile, and eligible diff files
+diff2test detect --base origin/main
+
+# Generate and verify tests for current branch changes
+export GITHUB_TOKEN="your_token"   # or DIFF2TEST_API_KEY / provider-specific env var
+diff2test generate --base origin/main
+
+# Create a commented .diff2test.yml template
+diff2test init
+```
+
 ## Documentation
 
 - [Configuration Reference](docs/configuration.md)

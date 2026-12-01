@@ -27,6 +27,57 @@
 | Sıfır ek secret ile GitHub Actions | Evet (GitHub Models) | N/A | Harici kurulum gerekir |
 | Mevcut test dosyalarının üzerine yazmaz | Evet | Manuel | Riskli |
 
+## Hızlı Başlangıç
+
+### GitHub Action (Ek Secret Olmadan)
+
+Deponuza `.github/workflows/diff2test.yml` dosyasını ekleyin. Varsayılan **GitHub Models** sağlayıcısı ile (`models: read` izniyle) harici API anahtarı gerekmez:
+
+```yaml
+name: diff2test
+
+on:
+  pull_request:
+    types: [opened, synchronize]
+
+permissions:
+  contents: write       # mode: commit kullanıldığında gerekir
+  pull-requests: write  # PR özet yorumunu oluşturmak/güncellemek için gerekir
+  models: read          # GITHUB_TOKEN ile GitHub Models çağrısı için gerekir
+
+jobs:
+  diff2test:
+    runs-on: ubuntu-latest
+    if: github.actor != 'github-actions[bot]'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          # mode: commit için şunu da ekleyin: ref: ${{ github.head_ref }}
+
+      - uses: mehmetakifkucukkaya/diff2test@v0
+        with:
+          mode: comment
+```
+
+### Yerel CLI
+
+```bash
+pip install diff-to-test
+# Opsiyonel: LiteLLM ile Anthropic, Gemini, Bedrock vb. için:
+# pip install "diff-to-test[litellm]"
+
+# Algılanan framework, profil ve uygun diff dosyalarını inceleyin
+diff2test detect --base origin/main
+
+# Mevcut daldaki değişiklikler için test üretin ve doğrulayın
+export GITHUB_TOKEN="token"   # veya DIFF2TEST_API_KEY / sağlayıcıya özel env var
+diff2test generate --base origin/main
+
+# Açıklamalı .diff2test.yml şablonu oluşturun
+diff2test init
+```
+
 ## Dokümantasyon
 
 - [Konfigürasyon Referansı](docs/configuration.md)
