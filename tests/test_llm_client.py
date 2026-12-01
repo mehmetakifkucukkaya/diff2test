@@ -216,3 +216,20 @@ def test_litellm_client_success(monkeypatch: pytest.MonkeyPatch) -> None:
         environ={},
     )
     assert "pass" in client.complete([Message(role="user", content="hi")])
+
+
+def test_fake_llm_client_records_calls_and_exhausts() -> None:
+    from diff2test.models import Message
+    from tests.fakes import FakeLLMClient
+
+    fake = FakeLLMClient(["first", "second"])
+    assert isinstance(fake, LLMClient)
+
+    m1 = [Message(role="user", content="one")]
+    m2 = [Message(role="user", content="two")]
+    assert fake.complete(m1) == "first"
+    assert fake.complete(m2) == "second"
+    assert fake.calls == [m1, m2]
+
+    with pytest.raises(LLMError, match="no remaining scripted responses"):
+        fake.complete(m1)
