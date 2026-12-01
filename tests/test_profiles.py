@@ -1,0 +1,80 @@
+"""Unit tests for test generation profiles."""
+
+from pathlib import Path
+
+import pytest
+
+from diff2test.profiles import ProfileError, list_profiles, load_profile
+
+
+def _write_profile(directory: Path, name: str, content: str) -> Path:
+    directory.mkdir(parents=True, exist_ok=True)
+    path = directory / f"{name}.yaml"
+    path.write_text(content, encoding="utf-8")
+    return path
+
+
+def test_load_local_profile_and_list_profiles(tmp_path: Path) -> None:
+    _write_profile(
+        tmp_path / ".diff2test" / "profiles",
+        "custom-py",
+        """
+name: custom-py
+language: python
+framework: pytest
+test_dir: tests
+test_file_pattern: "test_{stem}.py"
+example_globs:
+  - "tests/**/test_*.py"
+instructions: "Use pytest."
+forbidden_patterns:
+  - "assert True"
+min_assertions: 2
+""".strip(),
+    )
+
+    profile = load_profile("custom-py", repo_root=tmp_path)
+    assert profile.name == "custom-py"
+    assert profile.min_assertions == 2
+    assert profile.forbidden_patterns == ("assert True",)
+    assert "custom-py" in list_profiles(repo_root=tmp_path)
+
+
+def test_load_missing_profile_raises_profile_error(tmp_path: Path) -> None:
+    with pytest.raises(ProfileError, match="not found"):
+        load_profile("does-not-exist", repo_root=tmp_path)
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        "name: [unclosed",
+        "- not a dict\n",
+        "name: only-name\n",
+        """
+name: bad
+language: python
+framework: pytest
+test_dir: tests
+test_file_pattern: "test_{stem}.py"
+example_globs: "not-a-list"
+instructions: "Use pytest."
+forbidden_patterns: []
+""",
+        """
+name: bad
+language: python
+framework: pytest
+test_dir: tests
+test_file_pattern: "test_{stem}.py"
+example_globs: []
+instructions: "Use pytest."
+forbidden_patterns: []
+min_assertions: 0
+""",
+    ],
+)
+def test_invalid_profile_yaml_raises_profile_error(tmp_path: Path, content: str) -> None:
+    _write_profile(tmp_path / ".diff2test" / "profiles", "broken", content)
+    with pytest.raises(ProfileError):
+        load_profile("broken", repo_root=tmp_path)
