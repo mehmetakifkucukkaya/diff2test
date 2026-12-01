@@ -1,0 +1,12 @@
+# diff2test self-testing configuration
+test_command: "python -m pytest {test_path} -q"
+profile: generic
+provider: github
+base_ref: origin/main
+max_files: 5
+max_diff_lines: 500
+max_retries: 3
+exclude:
+  - "tests/**"
+  - "docs/**"
+extra_instructions: "Use pytest, tmp_path, httpx.MockTransport, and tests.fakes.FakeLLMClient. Never call real external APIs."
