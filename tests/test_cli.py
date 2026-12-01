@@ -79,3 +79,21 @@ def test_cli_detect_outputs_framework_and_files(tmp_path: Path) -> None:
     assert payload["framework"] == "pytest"
     assert payload["profile"] == "python-fastapi"
     assert [f["path"] for f in payload["files"]] == ["src/calc.py"]
+
+
+def test_cli_init_creates_config_and_respects_force(tmp_path: Path) -> None:
+    (tmp_path / "pyproject.toml").write_text("", encoding="utf-8")
+
+    first = runner.invoke(app, ["init", "--repo", str(tmp_path)])
+    assert first.exit_code == 0
+    cfg_file = tmp_path / ".diff2test.yml"
+    assert cfg_file.is_file()
+    content = cfg_file.read_text(encoding="utf-8")
+    assert "python-fastapi" in content
+    assert "pytest {test_path}" in content
+
+    second = runner.invoke(app, ["init", "--repo", str(tmp_path)])
+    assert second.exit_code == 2
+
+    forced = runner.invoke(app, ["init", "--repo", str(tmp_path), "--force"])
+    assert forced.exit_code == 0

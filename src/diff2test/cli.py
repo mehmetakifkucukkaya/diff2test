@@ -8,7 +8,7 @@ from typing import Annotated
 import typer
 
 from diff2test import __version__
-from diff2test.config import ConfigError, load_config
+from diff2test.config import CONFIG_FILENAME, ConfigError, detect_framework, load_config
 from diff2test.git_handler import GitError, get_repo_root
 from diff2test.llm_client import LLMError
 from diff2test.pipeline import collect_changes, run_pipeline
@@ -172,3 +172,40 @@ def detect(
     for c in changes:
         syms = ", ".join(c.changed_symbols) or "-"
         typer.echo(f"  - {c.path} [{c.language}] symbols: {syms}")
+
+
+@app.command()
+def init(
+    force: bool = typer.Option(False, "--force", help="Overwrite existing .diff2test.yml."),
+    repo: Annotated[Path | None, typer.Option("--repo", help="Target project directory.")] = None,
+) -> None:
+    """Create a commented .diff2test.yml configuration file."""
+    target_dir = (repo or Path(".")).resolve()
+    config_path = target_dir / CONFIG_FILENAME
+    if config_path.exists() and not force:
+        typer.echo(
+            f"Error: {CONFIG_FILENAME} already exists (use --force to overwrite).",
+            err=True,
+        )
+        raise typer.Exit(code=2)
+
+    detected = detect_framework(target_dir)
+    framework, test_command = detected if detected else (None, "pytest {test_path}")
+    profile_name = select_profile(framework, repo_root=target_dir).name
+
+    lines = [
+        "# diff2test configuration (all fields are optional)",
+        f'test_command: "{test_command}"',
+        f"profile: {profile_name}",
+        "provider: github",
+        "# model: openai/gpt-4o-mini",
+        "base_ref: origin/main",
+        "max_files: 5",
+        "max_diff_lines: 500",
+        "max_retries: 3",
+        "# exclude:",
+        '#   - "scripts/**"',
+        '# extra_instructions: "Follow project conventions."',
+    ]
+    config_path.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
+    typer.echo(f"Created {config_path}")
