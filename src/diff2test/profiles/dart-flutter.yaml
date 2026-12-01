@@ -1,0 +1,17 @@
+name: dart-flutter
+language: dart
+framework: flutter
+test_dir: test
+test_file_pattern: "{stem}_test.dart"
+example_globs:
+  - "test/**/*_test.dart"
+  - "test/*_test.dart"
+instructions: |
+  - Use `package:flutter_test/flutter_test.dart` (`test(...)`, `testWidgets(...)`, `group(...)`, `expect(...)`).
+  - Match the mocking library used in the example tests (`mocktail` vs `mockito`); never mix both.
+  - Keep tests null-safe and test empty lists, null/missing fields, and error states alongside widget/unit happy paths.
+  - For widget tests, wrap widgets in `MaterialApp` / `Scaffold` when required and call `await tester.pumpWidget(...)`.
+forbidden_patterns:
+  - "expect(true, isTrue)"
+  - "skip: true"
+min_assertions: 1

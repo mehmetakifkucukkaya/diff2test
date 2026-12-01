@@ -115,3 +115,15 @@ def test_load_builtin_python_fastapi_and_select_profile() -> None:
     assert profile.test_file_pattern == "test_{stem}.py"
     assert "pytest.skip" in profile.forbidden_patterns
     assert select_profile("pytest").name == "python-fastapi"
+
+
+def test_load_builtin_dart_flutter_and_list_all_builtins() -> None:
+    profile = load_profile("dart-flutter")
+    assert profile.language == "dart"
+    assert profile.framework == "flutter"
+    assert profile.test_dir == "test"
+    assert profile.test_file_pattern == "{stem}_test.dart"
+    assert select_profile("flutter").name == "dart-flutter"
+    assert select_profile(None).name == "generic"
+    assert select_profile("unknown").name == "generic"
+    assert set(list_profiles()) >= {"dart-flutter", "generic", "python-fastapi"}
