@@ -12,9 +12,9 @@ inputs:
     required: false
     default: comment
   provider:
-    description: "LLM provider ('github', 'openai', 'anthropic', 'deepseek', 'ollama', 'litellm', 'openai-compatible')."
+    description: "LLM provider ('github', 'openai', 'anthropic', 'deepseek', 'ollama', 'litellm', 'openai-compatible'). Defaults to .diff2test.yml or 'github'."
     required: false
-    default: github
+    default: ""
   model:
     description: "Optional LLM model identifier overriding the provider default."
     required: false
@@ -32,13 +32,13 @@ inputs:
     required: false
     default: ""
   max-files:
-    description: "Maximum number of changed files processed per run."
+    description: "Maximum number of changed files processed per run (defaults to .diff2test.yml or 5)."
     required: false
-    default: "5"
+    default: ""
   max-retries:
-    description: "Maximum self-healing retry attempts per file."
+    description: "Maximum self-healing retry attempts per file (defaults to .diff2test.yml or 3)."
     required: false
-    default: "3"
+    default: ""
   python-version:
     description: "Python version used to install and run diff2test."
     required: false
@@ -82,18 +82,25 @@ runs:
         BASE_REF: ${{ github.event.pull_request.base.ref }}
       run: |
         if [ -n "$BASE_REF" ] && ! git rev-parse --verify --quiet "origin/${BASE_REF}" >/dev/null; then
-          git fetch --no-tags origin "${BASE_REF}" || true
+          git fetch --no-tags origin "${BASE_REF}:refs/remotes/origin/${BASE_REF}" || true
         fi
 
-    - name: Install diff2test
+    - name: Install diff2test in isolated venv
       shell: bash
       env:
         INPUT_VERSION: ${{ inputs.version }}
       run: |
-        if [ -n "$INPUT_VERSION" ]; then
-          python -m pip install --quiet "diff-to-test==${INPUT_VERSION}"
+        VENV_DIR="${RUNNER_TEMP:-/tmp}/diff2test-venv"
+        python -m venv "$VENV_DIR"
+        if [ -d "$VENV_DIR/Scripts" ]; then
+          VENV_PY="$VENV_DIR/Scripts/python.exe"
         else
-          python -m pip install --quiet "${GITHUB_ACTION_PATH}"
+          VENV_PY="$VENV_DIR/bin/python"
+        fi
+        if [ -n "$INPUT_VERSION" ]; then
+          "$VENV_PY" -m pip install --quiet "diff-to-test==${INPUT_VERSION}"
+        else
+          "$VENV_PY" -m pip install --quiet "${GITHUB_ACTION_PATH}"
         fi
 
     - id: run-diff2test
@@ -111,21 +118,33 @@ runs:
         INPUT_MAX_RETRIES: ${{ inputs.max-retries }}
         INPUT_FAIL_ON_ERROR: ${{ inputs.fail-on-error }}
       run: |
+        VENV_DIR="${RUNNER_TEMP:-/tmp}/diff2test-venv"
+        if [ -d "$VENV_DIR/Scripts" ]; then
+          DIFF2TEST_BIN="$VENV_DIR/Scripts/diff2test.exe"
+        else
+          DIFF2TEST_BIN="$VENV_DIR/bin/diff2test"
+        fi
         args=(
           ci
           --mode "$INPUT_MODE"
-          --provider "$INPUT_PROVIDER"
-          --max-files "$INPUT_MAX_FILES"
-          --max-retries "$INPUT_MAX_RETRIES"
           --report-path "diff2test-report.json"
         )
+        if [ -n "$INPUT_PROVIDER" ]; then
+          args+=(--provider "$INPUT_PROVIDER")
+        fi
         if [ -n "$INPUT_MODEL" ]; then
           args+=(--model "$INPUT_MODEL")
         fi
         if [ -n "$INPUT_TEST_COMMAND" ]; then
           args+=(--test-command "$INPUT_TEST_COMMAND")
         fi
+        if [ -n "$INPUT_MAX_FILES" ]; then
+          args+=(--max-files "$INPUT_MAX_FILES")
+        fi
+        if [ -n "$INPUT_MAX_RETRIES" ]; then
+          args+=(--max-retries "$INPUT_MAX_RETRIES")
+        fi
         if [ "$INPUT_FAIL_ON_ERROR" = "true" ]; then
           args+=(--fail-on-error)
         fi
-        diff2test "${args[@]}"
+        "$DIFF2TEST_BIN" "${args[@]}"
