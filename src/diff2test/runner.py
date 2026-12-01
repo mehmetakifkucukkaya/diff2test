@@ -233,6 +233,7 @@ def generate_with_healing(
     *,
     profile: Profile | None = None,
     keep_failed: bool = False,
+    full_suite: bool = False,
 ) -> GenerationResult:
     """Generate, guard-check, and run tests with up to ``cfg.max_retries`` attempts."""
     active_profile = profile or select_profile(cfg.framework, repo_root=repo_root)
@@ -296,6 +297,17 @@ def generate_with_healing(
                     output=output,
                 )
             )
+
+            if exit_code == 0 and full_suite:
+                suite_code, suite_out = run_tests(repo_root, None, cfg)
+                if suite_code != 0:
+                    attempts[-1] = Attempt(
+                        number=attempt_no,
+                        test_code=code,
+                        exit_code=suite_code,
+                        output=f"Full suite regression check failed:\n{suite_out}",
+                    )
+                    continue
 
             if exit_code == 0:
                 tx.commit()

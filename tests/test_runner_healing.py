@@ -101,3 +101,20 @@ def test_healing_exhausted_rolls_back_and_keep_failed_retains_file(tmp_path: Pat
     assert res_keep.success is False
     assert res_keep.final_code is None
     assert (tmp_path / "tests" / "test_calc.py").is_file()
+
+
+def test_healing_full_suite_failure_rejects_and_rolls_back(tmp_path: Path) -> None:
+    ctx = _make_sample_repo(tmp_path)
+    existing_test = tmp_path / "tests" / "test_existing.py"
+    existing_test.parent.mkdir(parents=True)
+    existing_test.write_text("def test_broken_suite():\n    assert False\n", encoding="utf-8")
+
+    cfg = Config(framework="pytest", test_command=_pytest_cmd(), max_retries=1)
+    good_reply = (
+        "```python\nfrom src.calc import add\n\ndef test_add():\n    assert add(2, 2) == 4\n```"
+    )
+
+    result = generate_with_healing(tmp_path, ctx, FakeLLMClient([good_reply]), cfg, full_suite=True)
+    assert result.success is False
+    assert "Full suite regression check failed" in result.attempts[0].output
+    assert not (tmp_path / "tests" / "test_calc.py").exists()
