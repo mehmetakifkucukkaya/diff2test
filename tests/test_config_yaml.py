@@ -1,0 +1,84 @@
+"""Unit tests for loading and validating .diff2test.yml."""
+
+import logging
+from pathlib import Path
+
+import pytest
+
+from diff2test.config import CONFIG_FILENAME, ConfigError, load_yaml_config
+
+
+def test_load_yaml_config_missing_file_returns_empty_dict(tmp_path: Path) -> None:
+    assert load_yaml_config(tmp_path) == {}
+
+
+def test_load_yaml_config_empty_file_returns_empty_dict(tmp_path: Path) -> None:
+    (tmp_path / CONFIG_FILENAME).write_text("", encoding="utf-8")
+    assert load_yaml_config(tmp_path) == {}
+
+
+def test_load_yaml_config_valid_file(tmp_path: Path) -> None:
+    (tmp_path / CONFIG_FILENAME).write_text(
+        """
+test_command: "pytest {test_path} -q"
+profile: python-fastapi
+provider: github
+model: openai/gpt-4o-mini
+max_files: 3
+max_diff_lines: 300
+max_retries: 2
+test_timeout_sec: 120
+exclude:
+  - "scripts/**"
+  - "docs/**"
+extra_instructions: "Use pytest fixtures."
+output_mode: comment
+""".strip(),
+        encoding="utf-8",
+    )
+    loaded = load_yaml_config(tmp_path)
+    assert loaded == {
+        "test_command": "pytest {test_path} -q",
+        "profile": "python-fastapi",
+        "provider": "github",
+        "model": "openai/gpt-4o-mini",
+        "max_files": 3,
+        "max_diff_lines": 300,
+        "max_retries": 2,
+        "test_timeout_sec": 120,
+        "exclude": ("scripts/**", "docs/**"),
+        "extra_instructions": "Use pytest fixtures.",
+        "output_mode": "comment",
+    }
+
+
+def test_load_yaml_config_warns_on_unknown_keys(
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    (tmp_path / CONFIG_FILENAME).write_text("unknown_flag: true\nmax_files: 4\n", encoding="utf-8")
+    with caplog.at_level(logging.WARNING):
+        loaded = load_yaml_config(tmp_path)
+
+    assert loaded == {"max_files": 4}
+    assert "unknown_flag" in caplog.text
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        "max_files: [unclosed",
+        "- just\n- a\n- list\n",
+        "max_files: true\n",
+        "max_files: 0\n",
+        "max_retries: 'three'\n",
+        "exclude: 'scripts/**'\n",
+        "exclude: [1, 2]\n",
+        "output_mode: invalid\n",
+        "profile: 123\n",
+    ],
+)
+def test_load_yaml_config_invalid_raises_config_error(tmp_path: Path, content: str) -> None:
+    (tmp_path / CONFIG_FILENAME).write_text(content, encoding="utf-8")
+    with pytest.raises(ConfigError):
+        load_yaml_config(tmp_path)
