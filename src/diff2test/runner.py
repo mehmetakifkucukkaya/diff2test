@@ -90,6 +90,8 @@ def run_tests(
 class TestFileTransaction:
     """Context manager writing a generated test file with automatic rollback on failure."""
 
+    __test__ = False
+
     def __init__(
         self,
         repo_root: Path,

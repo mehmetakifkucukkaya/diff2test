@@ -1,6 +1,7 @@
 """Core data models for diff2test."""
 
 from dataclasses import dataclass, field
+from typing import ClassVar
 
 
 @dataclass(frozen=True)
@@ -55,6 +56,8 @@ class FileChange:
 @dataclass(frozen=True)
 class TestContext:
     """Context assembled for generating or fixing tests for one file."""
+
+    __test__: ClassVar[bool] = False
 
     source_file: FileChange
     source_code: str
