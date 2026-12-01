@@ -233,3 +233,21 @@ def test_fake_llm_client_records_calls_and_exhausts() -> None:
 
     with pytest.raises(LLMError, match="no remaining scripted responses"):
         fake.complete(m1)
+
+
+def test_default_config_selects_github_models_with_token_and_respects_model_override() -> None:
+    from diff2test.llm_client import OpenAICompatibleClient, resolve_default_provider
+
+    assert resolve_default_provider("", {"GITHUB_TOKEN": "ghs_123"}) == "github"
+    assert resolve_default_provider(None, {}) == "github"
+    assert resolve_default_provider(" DeepSeek ", {"GITHUB_TOKEN": "ghs_123"}) == "deepseek"
+
+    default_client = create_client(Config(), environ={"GITHUB_TOKEN": "ghs_123"})
+    assert isinstance(default_client, OpenAICompatibleClient)
+    assert default_client.base_url == "https://models.github.ai/inference"
+    assert default_client.model == "openai/gpt-4o-mini"
+    assert default_client.api_key == "ghs_123"
+
+    overridden = create_client(Config(model="openai/gpt-4.1"), environ={"GITHUB_TOKEN": "ghs_123"})
+    assert isinstance(overridden, OpenAICompatibleClient)
+    assert overridden.model == "openai/gpt-4.1"

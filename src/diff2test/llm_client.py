@@ -196,6 +196,19 @@ class LiteLLMClient:
         return content
 
 
+def resolve_default_provider(
+    configured: str | None,
+    environ: Mapping[str, str] | None = None,
+) -> str:
+    """Resolve the effective LLM provider, defaulting to GitHub Models."""
+    if configured and configured.strip():
+        return configured.strip().lower()
+    env = os.environ if environ is None else environ
+    if env.get("GITHUB_TOKEN"):
+        return "github"
+    return "github"
+
+
 def create_client(
     cfg: Config,
     *,
@@ -205,7 +218,7 @@ def create_client(
 ) -> LLMClient:
     """Create an ``LLMClient`` configured for ``cfg.provider``."""
     env = os.environ if environ is None else environ
-    provider = cfg.provider.lower()
+    provider = resolve_default_provider(cfg.provider, env)
 
     if provider == "litellm":
         resolved_key = api_key or env.get("DIFF2TEST_API_KEY") or None
