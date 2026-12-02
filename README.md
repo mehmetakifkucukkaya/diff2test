@@ -99,6 +99,7 @@ diff2test init
 
 - [Configuration Reference](docs/configuration.md)
 - [Writing Custom Profiles](docs/writing-profiles.md)
+- [Benchmarks & Quality Evaluation](docs/benchmarks.md)
 - [Contributing Guide](CONTRIBUTING.md)
 - [Security Policy](SECURITY.md)
 

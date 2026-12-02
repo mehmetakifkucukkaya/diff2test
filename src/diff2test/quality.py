@@ -1,0 +1,325 @@
+"""Changed-line execution coverage and targeted mutation testing for generated tests."""
+
+import ast
+import copy
+import json
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+from diff2test.models import Config, CoverageResult, MutantOutcome, MutationResult
+from diff2test.runner import run_tests
+
+_COMPARE_SWAPS: dict[type[ast.cmpop], type[ast.cmpop]] = {
+    ast.Eq: ast.NotEq,
+    ast.NotEq: ast.Eq,
+    ast.Lt: ast.GtE,
+    ast.GtE: ast.Lt,
+    ast.Gt: ast.LtE,
+    ast.LtE: ast.Gt,
+    ast.In: ast.NotIn,
+    ast.NotIn: ast.In,
+    ast.Is: ast.IsNot,
+    ast.IsNot: ast.Is,
+}
+
+_BINOP_SWAPS: dict[type[ast.operator], type[ast.operator]] = {
+    ast.Add: ast.Sub,
+    ast.Sub: ast.Add,
+    ast.Mult: ast.Div,
+    ast.Div: ast.Mult,
+}
+
+_DART_OP_SWAPS: tuple[tuple[str, str, str], ...] = (
+    (" == ", " != ", "== -> !="),
+    (" != ", " == ", "!= -> =="),
+    (" >= ", " < ", ">= -> <"),
+    (" <= ", " > ", "<= -> >"),
+    (" > ", " <= ", "> -> <="),
+    (" < ", " >= ", "< -> >="),
+    (" && ", " || ", "&& -> ||"),
+    (" || ", " && ", "|| -> &&"),
+    (" + ", " - ", "+ -> -"),
+    (" - ", " + ", "- -> +"),
+    ("true", "false", "true -> false"),
+    ("false", "true", "false -> true"),
+)
+
+
+def _python_executable_lines(source_code: str) -> set[int]:
+    """Return 1-based line numbers of executable statements in Python ``source_code``."""
+    try:
+        tree = ast.parse(source_code)
+    except SyntaxError:
+        return set()
+
+    exec_lines: set[int] = set()
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.stmt):
+            continue
+        if isinstance(
+            node, (ast.Import, ast.ImportFrom, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+        ):
+            continue
+        if (
+            isinstance(node, ast.Expr)
+            and isinstance(node.value, ast.Constant)
+            and isinstance(node.value.value, str)
+        ):
+            continue
+        lineno = getattr(node, "lineno", 0)
+        if lineno > 0:
+            exec_lines.add(lineno)
+    return exec_lines
+
+
+def measure_python_changed_line_coverage(
+    repo_root: Path,
+    source_rel_path: str,
+    test_rel_path: Path,
+    changed_lines: set[int],
+    *,
+    timeout_sec: int = 120,
+) -> CoverageResult:
+    """Run pytest with ``sys.settrace`` to verify which changed lines actually execute."""
+    abs_source = (repo_root / source_rel_path).resolve()
+    source_code = abs_source.read_text(encoding="utf-8", errors="replace")
+    exec_changed = sorted(changed_lines & _python_executable_lines(source_code))
+    if not exec_changed:
+        return CoverageResult(changed_lines=(), executed_lines=())
+
+    with tempfile.NamedTemporaryFile(
+        mode="w", suffix=".json", delete=False, encoding="utf-8"
+    ) as tmp:
+        out_path = Path(tmp.name)
+
+    harness = (
+        "import json, pathlib, sys, pytest\n"
+        f"target = pathlib.Path({str(abs_source)!r}).resolve()\n"
+        "hits = set()\n"
+        "def tracer(frame, event, arg):\n"
+        "    if event == 'line' and pathlib.Path(frame.f_code.co_filename).resolve() == target:\n"
+        "        hits.add(frame.f_lineno)\n"
+        "    return tracer\n"
+        "sys.settrace(tracer)\n"
+        "try:\n"
+        f"    rc = pytest.main([{test_rel_path.as_posix()!r}, '-q'])\n"
+        "finally:\n"
+        "    sys.settrace(None)\n"
+        f"pathlib.Path({str(out_path)!r}).write_text(json.dumps(sorted(hits)), encoding='utf-8')\n"
+        "sys.exit(rc)\n"
+    )
+    try:
+        subprocess.run(
+            [sys.executable, "-c", harness],
+            cwd=repo_root,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout_sec,
+            check=False,
+        )
+        raw_hits = json.loads(out_path.read_text(encoding="utf-8")) if out_path.is_file() else []
+    except (subprocess.TimeoutExpired, OSError, ValueError):
+        raw_hits = []
+    finally:
+        out_path.unlink(missing_ok=True)
+
+    hit_set = {int(line) for line in raw_hits}
+    executed = tuple(line for line in exec_changed if line in hit_set)
+    return CoverageResult(changed_lines=tuple(exec_changed), executed_lines=executed)
+
+
+def parse_lcov_executed_lines(lcov_text: str, target_rel_path: str) -> set[int]:
+    """Extract executed 1-based line numbers for ``target_rel_path`` from LCOV data."""
+    target_norm = target_rel_path.replace("\\", "/").lstrip("./")
+    executed: set[int] = set()
+    in_target = False
+
+    for raw_line in lcov_text.splitlines():
+        line = raw_line.strip()
+        if line.startswith("SF:"):
+            sf = line[3:].replace("\\", "/").lstrip("./")
+            in_target = sf == target_norm or sf.endswith(f"/{target_norm}")
+        elif line == "end_of_record":
+            in_target = False
+        elif in_target and line.startswith("DA:"):
+            parts = line[3:].split(",", 2)
+            if len(parts) >= 2:
+                try:
+                    lineno = int(parts[0])
+                    hits = int(parts[1])
+                except ValueError:
+                    continue
+                if hits > 0:
+                    executed.add(lineno)
+    return executed
+
+
+def generate_python_mutants(
+    source_code: str,
+    changed_lines: set[int],
+    *,
+    max_mutants: int = 10,
+) -> list[tuple[int, str, str]]:
+    """Generate single-site AST mutants on ``changed_lines`` of Python ``source_code``."""
+    try:
+        base_tree = ast.parse(source_code)
+    except SyntaxError:
+        return []
+
+    mutants: list[tuple[int, str, str]] = []
+    seen_sources: set[str] = set()
+
+    def _emit(line: int, desc: str, mutated_tree: ast.AST) -> None:
+        if len(mutants) >= max_mutants:
+            return
+        try:
+            rendered = ast.unparse(mutated_tree) + "\n"
+        except Exception:
+            return
+        if rendered != source_code and rendered not in seen_sources:
+            seen_sources.add(rendered)
+            mutants.append((line, desc, rendered))
+
+    for idx, node in enumerate(ast.walk(base_tree)):
+        if len(mutants) >= max_mutants:
+            break
+        lineno = getattr(node, "lineno", 0)
+        if lineno not in changed_lines:
+            continue
+
+        if isinstance(node, ast.Compare):
+            for op_idx, op in enumerate(node.ops):
+                swap = _COMPARE_SWAPS.get(type(op))
+                if swap is None:
+                    continue
+                clone = copy.deepcopy(base_tree)
+                target = list(ast.walk(clone))[idx]
+                assert isinstance(target, ast.Compare)
+                target.ops[op_idx] = swap()
+                _emit(lineno, f"{type(op).__name__} -> {swap.__name__}", clone)
+
+        elif isinstance(node, ast.BinOp):
+            swap = _BINOP_SWAPS.get(type(node.op))
+            if swap is not None:
+                clone = copy.deepcopy(base_tree)
+                target = list(ast.walk(clone))[idx]
+                assert isinstance(target, ast.BinOp)
+                target.op = swap()
+                _emit(lineno, f"{type(node.op).__name__} -> {swap.__name__}", clone)
+
+        elif isinstance(node, ast.BoolOp):
+            swap = ast.Or if isinstance(node.op, ast.And) else ast.And
+            clone = copy.deepcopy(base_tree)
+            target = list(ast.walk(clone))[idx]
+            assert isinstance(target, ast.BoolOp)
+            target.op = swap()
+            _emit(lineno, f"{type(node.op).__name__} -> {swap.__name__}", clone)
+
+        elif isinstance(node, ast.Constant):
+            if isinstance(node.value, bool):
+                clone = copy.deepcopy(base_tree)
+                target = list(ast.walk(clone))[idx]
+                assert isinstance(target, ast.Constant)
+                target.value = not node.value
+                _emit(lineno, f"{node.value} -> {not node.value}", clone)
+            elif isinstance(node.value, int):
+                new_val = 1 if node.value == 0 else node.value + 1
+                clone = copy.deepcopy(base_tree)
+                target = list(ast.walk(clone))[idx]
+                assert isinstance(target, ast.Constant)
+                target.value = new_val
+                _emit(lineno, f"{node.value} -> {new_val}", clone)
+
+    return mutants[:max_mutants]
+
+
+def generate_dart_mutants(
+    source_code: str,
+    changed_lines: set[int],
+    *,
+    max_mutants: int = 10,
+) -> list[tuple[int, str, str]]:
+    """Generate single-site line mutants on ``changed_lines`` of Dart ``source_code``."""
+    lines = source_code.splitlines(keepends=True)
+    mutants: list[tuple[int, str, str]] = []
+    seen_sources: set[str] = set()
+
+    for lineno in sorted(changed_lines):
+        if len(mutants) >= max_mutants or lineno < 1 or lineno > len(lines):
+            continue
+        raw = lines[lineno - 1]
+        stripped = raw.lstrip()
+        if not stripped or stripped.startswith(("//", "/*", "*", "import ", "export ")):
+            continue
+        for old, new, desc in _DART_OP_SWAPS:
+            if len(mutants) >= max_mutants:
+                break
+            if old in raw:
+                if old in {"true", "false"} and not re.search(rf"\b{old}\b", raw):
+                    continue
+                updated = (
+                    re.sub(rf"\b{old}\b", new, raw, count=1)
+                    if old in {"true", "false"}
+                    else raw.replace(old, new, 1)
+                )
+                candidate = "".join([*lines[: lineno - 1], updated, *lines[lineno:]])
+                if candidate != source_code and candidate not in seen_sources:
+                    seen_sources.add(candidate)
+                    mutants.append((lineno, desc, candidate))
+
+    return mutants[:max_mutants]
+
+
+def run_mutation_testing(
+    repo_root: Path,
+    source_rel_path: str,
+    test_rel_path: Path,
+    changed_lines: set[int],
+    cfg: Config,
+    *,
+    language: str = "python",
+    max_mutants: int = 10,
+) -> MutationResult:
+    """Run ``cfg.test_command`` against isolated source mutants on ``changed_lines``."""
+    abs_source = repo_root / source_rel_path
+    original_source = abs_source.read_text(encoding="utf-8", errors="replace")
+
+    if language == "python":
+        mutants = generate_python_mutants(original_source, changed_lines, max_mutants=max_mutants)
+    elif language == "dart":
+        mutants = generate_dart_mutants(original_source, changed_lines, max_mutants=max_mutants)
+    else:
+        mutants = []
+
+    if not mutants:
+        return MutationResult(total=0, killed=0, survived=0, outcomes=())
+
+    outcomes: list[MutantOutcome] = []
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        temp_root = Path(tmp_dir) / "repo"
+        shutil.copytree(
+            repo_root,
+            temp_root,
+            ignore=shutil.ignore_patterns(".git", ".venv", "__pycache__", ".pytest_cache"),
+        )
+        temp_source = temp_root / source_rel_path
+        for lineno, desc, mutated_code in mutants:
+            temp_source.write_text(mutated_code, encoding="utf-8", newline="\n")
+            exit_code, _ = run_tests(temp_root, test_rel_path, cfg)
+            outcomes.append(MutantOutcome(line=lineno, description=desc, killed=(exit_code != 0)))
+        temp_source.write_text(original_source, encoding="utf-8", newline="\n")
+
+    killed = sum(1 for o in outcomes if o.killed)
+    total = len(outcomes)
+    return MutationResult(
+        total=total,
+        killed=killed,
+        survived=total - killed,
+        outcomes=tuple(outcomes),
+    )

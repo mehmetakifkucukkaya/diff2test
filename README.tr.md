@@ -99,6 +99,7 @@ diff2test init
 
 - [Konfigürasyon Referansı](docs/configuration.md)
 - [Özel Profil Yazma Rehberi](docs/writing-profiles.md)
+- [Benchmark ve Kalite Ölçümü](docs/benchmarks.md)
 - [Katkı Rehberi](CONTRIBUTING.md)
 - [Güvenlik Politikası](SECURITY.md)
 

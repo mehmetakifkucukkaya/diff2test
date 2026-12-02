@@ -109,3 +109,46 @@ class PRContext:
     def is_fork(self) -> bool:
         """Return True when the PR head comes from a fork repository."""
         return bool(self.head_repo and self.head_repo != self.repo)
+
+
+@dataclass(frozen=True)
+class CoverageResult:
+    """Changed-line execution coverage measured by running generated tests."""
+
+    changed_lines: tuple[int, ...]
+    executed_lines: tuple[int, ...]
+
+    @property
+    def coverage_ratio(self) -> float:
+        """Return fraction of changed executable lines covered in ``[0.0, 1.0]``."""
+        if not self.changed_lines:
+            return 1.0
+        return len(set(self.executed_lines) & set(self.changed_lines)) / len(
+            set(self.changed_lines)
+        )
+
+
+@dataclass(frozen=True)
+class MutantOutcome:
+    """Outcome of running tests against a single-site source mutant."""
+
+    line: int
+    description: str
+    killed: bool
+
+
+@dataclass(frozen=True)
+class MutationResult:
+    """Aggregated mutation testing result for changed lines."""
+
+    total: int
+    killed: int
+    survived: int
+    outcomes: tuple[MutantOutcome, ...] = ()
+
+    @property
+    def mutation_score(self) -> float:
+        """Return killed / total mutant ratio in ``[0.0, 1.0]``."""
+        if self.total == 0:
+            return 1.0
+        return self.killed / self.total
