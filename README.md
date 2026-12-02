@@ -94,6 +94,7 @@ diff2test init
   - **Rate limits (`429`):** By default `fail-on-error` is `false`, so rate limits post a warning comment without breaking your PR. Configure `fallback_provider` / `fallback_model` in `.diff2test.yml`, switch `model`, or use a BYOK `api-key` if you hit GitHub Models quotas.
   - **Fork PRs:** Pull requests from forks lack write tokens, so `mode: commit` automatically falls back to `mode: comment`.
   - **Shallow clones:** `fetch-depth: 0` is recommended; if `fetch-depth: 1` is used, `diff2test` fetches the base branch as a fallback.
+  - **Review generated assertions:** Self-healing verifies that generated tests execute and pass against the current implementation, not that the implementation matches business intent. Always review expected values in PRs so a bug in source code is not locked in as a passing test.
 
 ## Documentation
 

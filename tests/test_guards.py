@@ -34,7 +34,61 @@ def test_check_guards_rejects_forbidden_patterns_and_assertion_decrease() -> Non
     v_skip = check_guards(skipped, None, "python", forbidden_patterns=("pytest.skip",))
     assert any("pytest.skip" in v for v in v_skip)
 
-    prev = "def test_a():\n    assert 1 == 1\n    assert 2 == 2\n"
-    weakened = "def test_a():\n    assert 1 == 1\n"
+    prev = "def test_a():\n    res = calc()\n    assert res == 1\n    assert res != 0\n"
+    weakened = "def test_a():\n    res = calc()\n    assert res == 1\n"
     v_dec = check_guards(weakened, prev, "python")
     assert any("decreased from 2 to 1" in v for v in v_dec)
+
+
+def test_check_guards_rejects_tautologies_dead_branches_weakening_and_unreferenced_symbols() -> (
+    None
+):
+    nothing = "def test_nothing():\n    assert 1 == 1\n"
+    assert any("tautological assertion" in v for v in check_guards(nothing, None, "python"))
+
+    disabled = "def test_disabled():\n    if False:\n        assert 1 == 2\n"
+    v_disabled = check_guards(disabled, None, "python")
+    assert any("unreachable assertion inside falsy branch" in v for v in v_disabled)
+    assert any("below minimum" in v for v in v_disabled)
+
+    reflexive = "def test_reflexive():\n    x = calc()\n    assert x == x\n"
+    assert any("tautological assertion" in v for v in check_guards(reflexive, None, "python"))
+
+    strong = "def test_calc():\n    result = calculate_discount(100, 10)\n    assert result == 90\n"
+    weak_none = (
+        "def test_calc():\n"
+        "    result = calculate_discount(100, 10)\n"
+        "    assert result is not None\n"
+    )
+    weak_type = (
+        "def test_calc():\n"
+        "    result = calculate_discount(100, 10)\n"
+        "    assert isinstance(result, int)\n"
+    )
+    assert any(
+        "strong assertion count decreased from 1 to 0" in v
+        for v in check_guards(weak_none, strong, "python")
+    )
+    assert any(
+        "strong assertion count decreased from 1 to 0" in v
+        for v in check_guards(weak_type, strong, "python")
+    )
+
+    unrelated = "def test_unrelated():\n    x = 2 + 2\n    assert x == 4\n"
+    v_sym = check_guards(
+        unrelated,
+        None,
+        "python",
+        required_symbols=("calculate_discount",),
+    )
+    assert any("does not reference any changed symbol" in v for v in v_sym)
+
+    assert (
+        check_guards(
+            strong,
+            None,
+            "python",
+            required_symbols=("calculate_discount",),
+        )
+        == []
+    )
