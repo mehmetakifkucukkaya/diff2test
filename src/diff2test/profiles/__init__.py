@@ -10,7 +10,9 @@ import yaml
 _FRAMEWORK_TO_PROFILE: dict[str, str] = {
     "flutter": "dart-flutter",
     "go": "go-testing",
+    "jest": "typescript-jest",
     "pytest": "python-fastapi",
+    "vitest": "typescript-vitest",
 }
 
 _REQUIRED_STR_FIELDS = (

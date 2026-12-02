@@ -4,7 +4,7 @@ A **profile** teaches `diff2test` how tests are written, structured, and verifie
 
 ## Built-in vs. Local Profiles
 
-- **Built-in profiles** live in `src/diff2test/profiles/*.yaml` (`generic`, `python-fastapi`, `dart-flutter`).
+- **Built-in profiles** live in `src/diff2test/profiles/*.yaml` (`generic`, `python-fastapi`, `dart-flutter`, `go-testing`, `typescript-vitest`, `typescript-jest`).
 - **Repository-local profiles** live in `.diff2test/profiles/<name>.yaml` inside your project and take precedence over built-in profiles with the same name.
 
 To select a profile in `.diff2test.yml`:

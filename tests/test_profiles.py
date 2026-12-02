@@ -156,3 +156,27 @@ def test_go_framework_selects_colocated_go_tests() -> None:
     assert profile.test_file_pattern.format(stem="parser") == "parser_test.go"
     assert "**/*_test.go" in profile.example_globs
     assert "go-testing" in list_profiles()
+
+
+def test_typescript_vitest_and_jest_builtin_profiles() -> None:
+    vitest_profile = select_profile("vitest")
+    assert vitest_profile == load_profile("typescript-vitest")
+    assert vitest_profile.language == "typescript"
+    assert vitest_profile.framework == "vitest"
+    assert vitest_profile.test_dir == "tests"
+    assert vitest_profile.test_file_pattern.format(stem="calc") == "calc.test.ts"
+    assert {"test.skip(", "it.skip(", "expect(true).toBe(true)"} <= set(
+        vitest_profile.forbidden_patterns
+    )
+    assert "typescript-vitest" in list_profiles()
+
+    jest_profile = select_profile("jest")
+    assert jest_profile == load_profile("typescript-jest")
+    assert jest_profile.language == "typescript"
+    assert jest_profile.framework == "jest"
+    assert jest_profile.test_dir == "tests"
+    assert jest_profile.test_file_pattern.format(stem="calc") == "calc.test.ts"
+    assert {"test.skip(", "it.skip(", "xit(", "expect(true).toBe(true)"} <= set(
+        jest_profile.forbidden_patterns
+    )
+    assert "typescript-jest" in list_profiles()

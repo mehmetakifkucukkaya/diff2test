@@ -1,0 +1,26 @@
+name: typescript-jest
+language: typescript
+framework: jest
+test_dir: tests
+test_file_pattern: "{stem}.test.ts"
+example_globs:
+  - "tests/**/*.test.ts"
+  - "tests/**/*.spec.ts"
+  - "**/__tests__/**/*.test.ts"
+  - "**/*.test.ts"
+  - "**/*.spec.ts"
+instructions: |
+  - Write idiomatic TypeScript unit tests using Jest (`describe`, `it`/`test`, `expect`, `jest`).
+  - Mirror the project's existing import style (`@jest/globals` vs global `describe`/`it`/`expect`).
+  - Mock external I/O, timers, or modules cleanly with `jest.fn()`, `jest.spyOn()`, or `jest.mock()`, and clear/restore mocks between tests.
+  - Cover happy paths, boundary values (`null`, `undefined`, empty inputs), and thrown/rejected errors (`expect(...).toThrow()`, `rejects.toThrow()`).
+forbidden_patterns:
+  - "test.skip("
+  - "it.skip("
+  - "describe.skip("
+  - "xtest("
+  - "xit("
+  - "test.todo("
+  - "it.todo("
+  - "expect(true).toBe(true)"
+min_assertions: 1

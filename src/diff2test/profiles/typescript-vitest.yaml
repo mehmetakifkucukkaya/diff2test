@@ -1,0 +1,23 @@
+name: typescript-vitest
+language: typescript
+framework: vitest
+test_dir: tests
+test_file_pattern: "{stem}.test.ts"
+example_globs:
+  - "tests/**/*.test.ts"
+  - "tests/**/*.spec.ts"
+  - "**/*.test.ts"
+  - "**/*.spec.ts"
+instructions: |
+  - Write idiomatic TypeScript unit tests using Vitest (`describe`, `it`, `expect`, `vi`).
+  - Import test utilities explicitly from `vitest` unless the project's existing tests rely on globals.
+  - Mock external I/O, timers, or modules cleanly with `vi.fn()`, `vi.spyOn()`, or `vi.mock()`, and restore mocks between tests.
+  - Cover happy paths, boundary values (`null`, `undefined`, empty inputs), and thrown/rejected errors (`expect(...).toThrow()`, `rejects.toThrow()`).
+forbidden_patterns:
+  - "test.skip("
+  - "it.skip("
+  - "describe.skip("
+  - "test.todo("
+  - "it.todo("
+  - "expect(true).toBe(true)"
+min_assertions: 1

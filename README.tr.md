@@ -89,7 +89,7 @@ diff2test init
 - **Maliyet:**
   Varsayılan `github` sağlayıcısı `GITHUB_TOKEN` üzerinden GitHub Models kullanır (GitHub Models kota/hız limitlerine tabidir). İstediğiniz zaman BYOK sağlayıcılarına (`openai`, `deepseek`, `litellm`, `ollama`) geçebilirsiniz.
 - **Desteklenen Diller ve Framework'ler:**
-  `pytest` (`python-fastapi` / `generic`) ve `flutter test` (`dart-flutter`) uçtan uca doğrulanmıştır. `npm test`, `go test` ve `cargo test` otomatik algılaması şu an deneyseldir (varsayılan olarak `generic` profili kullanılır). Yeni framework'ler [özel YAML profilleri](docs/writing-profiles.md) ile eklenebilir.
+  `pytest` (`python-fastapi`), `flutter test` (`dart-flutter`), `go test` (`go-testing`), `vitest` (`typescript-vitest`) ve `jest` (`typescript-jest`) için yerleşik profiller sunulur. Genel `npm test` ve `cargo test` otomatik algılaması şu an deneyseldir (varsayılan olarak `generic` profili kullanılır). Yeni framework'ler [özel YAML profilleri](docs/writing-profiles.md) ile eklenebilir.
 - **Bilinen Sınırlamalar ve Sorun Giderme:**
   - **Hız limitleri (`429`):** Varsayılan `fail-on-error: false` sayesinde kota aşımında PR kırılmaz, uyarı yorumu bırakılır. Gerekirse `model` değiştirin veya BYOK `api-key` tanımlayın.
   - **Fork PR'ları:** Fork'tan açılan PR'larda yazma izni olmadığı için `mode: commit` otomatik olarak `mode: comment` moduna düşer.
