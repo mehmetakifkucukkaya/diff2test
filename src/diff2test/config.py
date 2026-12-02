@@ -1,7 +1,9 @@
 """Configuration loading and test framework auto-detection."""
 
+import json
 import logging
 import os
+import re
 from collections.abc import Mapping
 from dataclasses import fields
 from pathlib import Path
@@ -73,15 +75,85 @@ _FRAMEWORK_RULES: tuple[tuple[tuple[str, ...], str, str], ...] = (
     (("Cargo.toml",), "cargo", "cargo test"),
 )
 
+_VITEST_CONFIG_FILES: tuple[str, ...] = (
+    "vitest.config.ts",
+    "vitest.config.js",
+    "vitest.config.mts",
+    "vitest.config.mjs",
+    "vitest.config.cts",
+    "vitest.config.cjs",
+)
+_JEST_CONFIG_FILES: tuple[str, ...] = (
+    "jest.config.ts",
+    "jest.config.js",
+    "jest.config.mts",
+    "jest.config.mjs",
+    "jest.config.cts",
+    "jest.config.cjs",
+    "jest.config.json",
+)
+_JEST_DEPS = frozenset({"jest", "ts-jest", "@jest/globals"})
+_VITEST_CMD = "npx vitest run {test_path}"
+_JEST_CMD = "npx jest --watchAll=false {test_path}"
+_NPM_CMD = "npm test -- {test_path}"
+
 
 class ConfigError(ValueError):
     """Raised when diff2test configuration is invalid."""
+
+
+def _detect_js_framework(repo_root: Path) -> tuple[str, str]:
+    """Detect Vitest, Jest, or generic npm from ``package.json`` and JS/TS config files."""
+    pkg_path = repo_root / "package.json"
+    data: dict[str, Any] = {}
+    try:
+        parsed = json.loads(pkg_path.read_text(encoding="utf-8"))
+        if isinstance(parsed, dict):
+            data = parsed
+    except (OSError, ValueError):
+        data = {}
+
+    scripts = data.get("scripts")
+    test_script = (
+        scripts.get("test", "")
+        if isinstance(scripts, dict) and isinstance(scripts.get("test"), str)
+        else ""
+    )
+
+    has_vitest_script = bool(re.search(r"\bvitest\b", test_script, re.IGNORECASE))
+    has_jest_script = bool(re.search(r"\bjest\b", test_script, re.IGNORECASE))
+    if has_vitest_script and not has_jest_script:
+        return "vitest", _VITEST_CMD
+    if has_jest_script and not has_vitest_script:
+        return "jest", _JEST_CMD
+
+    has_vitest_cfg = any((repo_root / name).is_file() for name in _VITEST_CONFIG_FILES)
+    has_jest_cfg = any((repo_root / name).is_file() for name in _JEST_CONFIG_FILES)
+    if has_vitest_cfg and not has_jest_cfg:
+        return "vitest", _VITEST_CMD
+    if has_jest_cfg and not has_vitest_cfg:
+        return "jest", _JEST_CMD
+
+    deps: set[str] = set()
+    for section in ("devDependencies", "dependencies", "peerDependencies"):
+        block = data.get(section)
+        if isinstance(block, dict):
+            deps.update(str(k) for k in block)
+
+    if "vitest" in deps:
+        return "vitest", _VITEST_CMD
+    if (deps & _JEST_DEPS) or "jest" in data:
+        return "jest", _JEST_CMD
+
+    return "npm", _NPM_CMD
 
 
 def detect_framework(repo_root: Path) -> tuple[str, str] | None:
     """Detect the test framework and default command from marker files in ``repo_root``."""
     for markers, framework, command in _FRAMEWORK_RULES:
         if any((repo_root / marker).is_file() for marker in markers):
+            if framework == "npm":
+                return _detect_js_framework(repo_root)
             return framework, command
     return None
 

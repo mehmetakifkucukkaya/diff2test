@@ -17,7 +17,7 @@
 | Key | Type | Default | Description |
 |---|---|---|---|
 | `test_command` | `string \| null` | Auto-detected | Command template with `{test_path}` placeholder (e.g., `pytest {test_path} -q`). |
-| `framework` | `string \| null` | Auto-detected | Test framework (`pytest`, `flutter`, `npm`, `go`, `cargo`). |
+| `framework` | `string \| null` | Auto-detected | Test framework (`pytest`, `flutter`, `vitest`, `jest`, `npm`, `go`, `cargo`). |
 | `profile` | `string` | `auto` | Profile name (`auto` selects based on framework; set `generic` explicitly to force `generic`). |
 | `provider` | `string` | `github` | LLM provider (`github`, `openai`, `groq`, `deepseek`, `gemini`, `ollama`, `litellm`, `openai-compatible`). |
 | `model` | `string \| null` | Provider default | Model identifier (e.g., `openai/gpt-4o-mini`, `deepseek-chat`, `qwen2.5-coder:14b`). |

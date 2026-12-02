@@ -44,6 +44,8 @@ def _base_test_parts(
         lang = {
             "pytest": "python",
             "flutter": "dart",
+            "vitest": "typescript",
+            "jest": "typescript",
             "npm": "typescript",
             "go": "go",
             "cargo": "rust",

@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from diff2test.models import Config
-from diff2test.runner import RunnerError, run_tests
+from diff2test.runner import RunnerError, _build_command, run_tests
 
 
 def _py_exe() -> str:
@@ -67,3 +67,25 @@ def test_run_tests_resolves_executable_via_shutil_which(
     code, out = run_tests(tmp_path, Path("sample.py"), cfg)
     assert code == 0
     assert out == "RESOLVED_OK"
+
+
+def test_build_command_for_vitest_and_jest() -> None:
+    target = Path("tests/calc.test.ts")
+    assert _build_command("npx vitest run {test_path}", target) == [
+        "npx",
+        "vitest",
+        "run",
+        "tests/calc.test.ts",
+    ]
+    assert _build_command("npx vitest run {test_path}", None) == ["npx", "vitest", "run"]
+    assert _build_command("npx jest --watchAll=false {test_path}", target) == [
+        "npx",
+        "jest",
+        "--watchAll=false",
+        "tests/calc.test.ts",
+    ]
+    assert _build_command("npx jest --watchAll=false {test_path}", None) == [
+        "npx",
+        "jest",
+        "--watchAll=false",
+    ]

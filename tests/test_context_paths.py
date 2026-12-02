@@ -31,6 +31,22 @@ def test_resolve_test_path_languages(tmp_path: Path) -> None:
         == "tests/a/b.test.ts"
     )
     assert (
+        resolve_test_path(tmp_path, _change("src/a/b.ts", "typescript"), "vitest").as_posix()
+        == "tests/a/b.test.ts"
+    )
+    assert (
+        resolve_test_path(tmp_path, _change("src/a/b.ts", "typescript"), "jest").as_posix()
+        == "tests/a/b.test.ts"
+    )
+    assert (
+        resolve_test_path(tmp_path, _change("src/a/b.ts", ""), "vitest").as_posix()
+        == "tests/a/b.test.ts"
+    )
+    assert (
+        resolve_test_path(tmp_path, _change("src/a/b.ts", ""), "jest").as_posix()
+        == "tests/a/b.test.ts"
+    )
+    assert (
         resolve_test_path(tmp_path, _change("src/a.rs", "rust"), "cargo").as_posix()
         == "tests/a_test.rs"
     )
