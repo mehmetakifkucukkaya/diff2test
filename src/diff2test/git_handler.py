@@ -191,6 +191,7 @@ def parse_diff(diff_text: str) -> list[FileChange]:
 
         current_hunk_meta: tuple[int, int, int, int] | None = None
         current_added: list[tuple[int, str]] = []
+        current_removed: list[tuple[int, str]] = []
         new_line_no = 0
 
         for line in lines[1:]:
@@ -211,13 +212,20 @@ def parse_diff(diff_text: str) -> list[FileChange]:
             hunk_match = _HUNK_HEADER_RE.match(line)
             if hunk_match:
                 if current_hunk_meta is not None:
-                    hunks.append(Hunk(*current_hunk_meta, added_lines=tuple(current_added)))
+                    hunks.append(
+                        Hunk(
+                            *current_hunk_meta,
+                            added_lines=tuple(current_added),
+                            removed_lines=tuple(current_removed),
+                        )
+                    )
                 old_start = int(hunk_match.group(1))
                 old_len = int(hunk_match.group(2) or "1")
                 new_start = int(hunk_match.group(3))
                 new_len = int(hunk_match.group(4) or "1")
                 current_hunk_meta = (old_start, old_len, new_start, new_len)
                 current_added = []
+                current_removed = []
                 new_line_no = new_start
                 continue
 
@@ -228,12 +236,18 @@ def parse_diff(diff_text: str) -> list[FileChange]:
                 current_added.append((new_line_no, line[1:]))
                 new_line_no += 1
             elif line.startswith("-") and not line.startswith("---"):
-                continue
+                current_removed.append((max(1, new_line_no), line[1:]))
             elif line.startswith(" "):
                 new_line_no += 1
 
         if current_hunk_meta is not None:
-            hunks.append(Hunk(*current_hunk_meta, added_lines=tuple(current_added)))
+            hunks.append(
+                Hunk(
+                    *current_hunk_meta,
+                    added_lines=tuple(current_added),
+                    removed_lines=tuple(current_removed),
+                )
+            )
 
         if is_deleted or is_binary:
             continue
@@ -261,8 +275,8 @@ def _matches_exclude(posix_path: str, pattern: str) -> bool:
     return norm_pattern.startswith("**/") and _matches_exclude(norm_path, norm_pattern[3:])
 
 
-def _added_line_count(change: FileChange) -> int:
-    return sum(len(hunk.added_lines) for hunk in change.hunks)
+def _changed_line_count(change: FileChange) -> int:
+    return sum(len(hunk.added_lines) + len(hunk.removed_lines) for hunk in change.hunks)
 
 
 def filter_changes(changes: list[FileChange], cfg: Config) -> list[FileChange]:
@@ -276,20 +290,20 @@ def filter_changes(changes: list[FileChange], cfg: Config) -> list[FileChange]:
             continue
         if not change.language:
             continue
-        added_lines = _added_line_count(change)
-        if added_lines == 0:
+        changed_lines = _changed_line_count(change)
+        if changed_lines == 0:
             continue
-        if added_lines > cfg.max_diff_lines:
+        if changed_lines > cfg.max_diff_lines:
             logger.warning(
-                "Skipping '%s': %d added lines exceed max_diff_lines (%d).",
+                "Skipping '%s': %d changed lines exceed max_diff_lines (%d).",
                 change.path,
-                added_lines,
+                changed_lines,
                 cfg.max_diff_lines,
             )
             continue
         kept.append(change)
 
-    kept.sort(key=lambda c: (-_added_line_count(c), c.path))
+    kept.sort(key=lambda c: (-_changed_line_count(c), c.path))
     return kept[: cfg.max_files]
 
 
@@ -302,7 +316,11 @@ def enrich_with_symbols(repo_root: Path, changes: list[FileChange]) -> list[File
             enriched.append(change)
             continue
         source_code = file_path.read_text(encoding="utf-8", errors="replace")
-        changed_lines = {line_no for hunk in change.hunks for line_no, _ in hunk.added_lines}
+        changed_lines = {
+            line_no
+            for hunk in change.hunks
+            for line_no, _ in (*hunk.added_lines, *hunk.removed_lines)
+        }
         symbols = extract_changed_symbols(source_code, changed_lines, change.language)
         enriched.append(replace(change, changed_symbols=symbols))
     return enriched
