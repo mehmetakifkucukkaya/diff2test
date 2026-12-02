@@ -1,0 +1,24 @@
+# Changelog
+
+## [0.2.0](https://github.com/mehmetakifkucukkaya/diff2test/compare/v0.1.1...v0.2.0) (2026-12-02)
+
+
+### Features
+
+* **config:** auto-detect Vitest and Jest from package.json ([#34](https://github.com/mehmetakifkucukkaya/diff2test/issues/34)) ([dc9a7a4](https://github.com/mehmetakifkucukkaya/diff2test/commit/dc9a7a4f2bfd8251b7357e9fd9ba100f8c37462c))
+* **profiles:** add built-in typescript-vitest and typescript-jest profiles ([#35](https://github.com/mehmetakifkucukkaya/diff2test/issues/35)) ([0cf9163](https://github.com/mehmetakifkucukkaya/diff2test/commit/0cf9163b9626eb5fe70cf1fcf096fd45efc53a6d))
+* **profiles:** add Go testing profile ([#29](https://github.com/mehmetakifkucukkaya/diff2test/issues/29)) ([6a12800](https://github.com/mehmetakifkucukkaya/diff2test/commit/6a1280065fe16dc1d9f321ada97cc8e2f8aceffe))
+
+
+### Bug Fixes
+
+* **ci:** configure packages root in release-please-config.json ([#36](https://github.com/mehmetakifkucukkaya/diff2test/issues/36)) ([96a453b](https://github.com/mehmetakifkucukkaya/diff2test/commit/96a453b7eeb68c70a9c7700fb93893289a910a40))
+* **ci:** fix Action Self-Test on push to main ([#33](https://github.com/mehmetakifkucukkaya/diff2test/issues/33)) ([bcf71f8](https://github.com/mehmetakifkucukkaya/diff2test/commit/bcf71f850d84fc64b9620b88151ae6e8f2d490ac))
+* **git:** support non-ascii and quoted paths in git diff ([2cfca96](https://github.com/mehmetakifkucukkaya/diff2test/commit/2cfca966959421514c21923c6ca79cc8dc51fb7d))
+* **llm:** use deepseek-chat as default deepseek model ([bf50d97](https://github.com/mehmetakifkucukkaya/diff2test/commit/bf50d97ece868ea3b5236b0a4f3e6d713cf80bbb))
+
+
+### Documentation
+
+* align profile schema, dart-flutter name, and provider list ([c6ad6b7](https://github.com/mehmetakifkucukkaya/diff2test/commit/c6ad6b73187e96fdd03781f48ee82375aa9e5a0d))
+* clarify illustrative gif, demo repo link, and experimental frameworks ([a7f4dda](https://github.com/mehmetakifkucukkaya/diff2test/commit/a7f4ddadfb9c6b6f4a86d1f9cca5f7e405d9d5d0))
