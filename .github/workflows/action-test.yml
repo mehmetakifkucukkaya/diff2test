@@ -66,9 +66,8 @@ jobs:
           test-command: "python -m pytest {test_path} -q"
           fail-on-error: "true"
         env:
-          GITHUB_EVENT_PATH: /tmp/event.json
-          GITHUB_REPOSITORY: owner/fixture
-          GITHUB_ACTOR: developer
+          DIFF2TEST_EVENT_PATH: /tmp/event.json
+          DIFF2TEST_REPOSITORY: owner/fixture
           DIFF2TEST_SKIP_GITHUB_API: "1"
           DIFF2TEST_FAKE_LLM_RESPONSE: |
             ```python

@@ -82,7 +82,7 @@ def load_pr_context(environ: Mapping[str, str] | None = None) -> PRContext:
     """Load ``PRContext`` from GitHub Actions environment variables and event JSON."""
     env = os.environ if environ is None else environ
 
-    event_path_raw = env.get("GITHUB_EVENT_PATH", "").strip()
+    event_path_raw = (env.get("DIFF2TEST_EVENT_PATH") or env.get("GITHUB_EVENT_PATH") or "").strip()
     if not event_path_raw:
         raise GitHubAPIError("GITHUB_EVENT_PATH is not set.")
 
@@ -99,7 +99,7 @@ def load_pr_context(environ: Mapping[str, str] | None = None) -> PRContext:
     if not isinstance(pr_data, dict):
         raise GitHubAPIError("GitHub event payload does not contain a 'pull_request' object.")
 
-    repo = env.get("GITHUB_REPOSITORY", "").strip()
+    repo = (env.get("DIFF2TEST_REPOSITORY") or env.get("GITHUB_REPOSITORY") or "").strip()
     if not repo:
         repo = str((payload.get("repository") or {}).get("full_name") or "").strip()
     if not repo:

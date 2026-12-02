@@ -50,3 +50,25 @@ def test_load_pr_context_errors(tmp_path: Path) -> None:
     bad_event.write_text("{}", encoding="utf-8")
     with pytest.raises(GitHubAPIError, match="pull_request"):
         load_pr_context({"GITHUB_EVENT_PATH": str(bad_event)})
+
+
+def test_load_pr_context_prefers_diff2test_overrides(tmp_path: Path) -> None:
+    pr_event = _write_event(tmp_path, head_repo="owner/fixture")
+    non_pr_event = tmp_path / "push_event.json"
+    non_pr_event.write_text("{}", encoding="utf-8")
+
+    pr = load_pr_context(
+        {
+            "DIFF2TEST_EVENT_PATH": str(pr_event),
+            "DIFF2TEST_REPOSITORY": "owner/fixture",
+            "GITHUB_EVENT_PATH": str(non_pr_event),
+            "GITHUB_REPOSITORY": "other/repo",
+            "GITHUB_ACTOR": "octocat",
+            "GITHUB_TOKEN": "tok-123",
+        }
+    )
+
+    assert pr.repo == "owner/fixture"
+    assert pr.pr_number == 42
+    assert pr.actor == "octocat"
+    assert pr.is_fork is False
