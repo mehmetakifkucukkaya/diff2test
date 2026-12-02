@@ -68,7 +68,7 @@ jobs:
 
 ```bash
 pip install diff-to-test
-# Optional: for Anthropic, Gemini, Bedrock, etc. via LiteLLM:
+# Optional: for Bedrock, Vertex AI, Cohere, etc. via LiteLLM:
 # pip install "diff-to-test[litellm]"
 
 # Inspect detected framework, profile, and eligible diff files
@@ -85,13 +85,13 @@ diff2test init
 ## FAQ & Limitations
 
 - **Privacy — what code is sent to the LLM?**
-  Only the filtered `git diff`, the changed source file(s), and up to 2 similar existing test files are sent to the provider you configure. For 100% local execution with zero external network calls, use `provider: ollama`.
+  Only the filtered `git diff`, the changed source file(s), and up to 2 similar existing test files are sent to the provider you configure. For 100% local execution with zero external network calls, use `provider: ollama` or `provider: lmstudio`.
 - **Cost:**
-  Using the default `github` provider runs on GitHub Models via `GITHUB_TOKEN` (subject to GitHub Models rate limits). You can switch to any BYOK provider (`openai`, `deepseek`, `litellm`, `ollama`) at any time.
+  Using the default `github` provider runs on GitHub Models via `GITHUB_TOKEN` (subject to GitHub Models rate limits). You can switch to any built-in provider (`openai`, `anthropic`, `gemini`, `deepseek`, `groq`, `openrouter`, `mistral`, `ollama`, `lmstudio`, `openai-compatible`, or `litellm`) at any time.
 - **Supported Languages & Frameworks:**
   Built-in profiles are included for `pytest` (`python-fastapi`), `flutter test` (`dart-flutter`), `go test` (`go-testing`), `vitest` (`typescript-vitest`), and `jest` (`typescript-jest`). Generic `npm test` and `cargo test` auto-detection is currently experimental (`generic` profile by default). Additional frameworks can be added via [custom YAML profiles](docs/writing-profiles.md).
 - **Known Limitations & Troubleshooting:**
-  - **Rate limits (`429`):** By default `fail-on-error` is `false`, so rate limits post a warning comment without breaking your PR. Switch `model` or configure a BYOK `api-key` if you hit GitHub Models quotas.
+  - **Rate limits (`429`):** By default `fail-on-error` is `false`, so rate limits post a warning comment without breaking your PR. Configure `fallback_provider` / `fallback_model` in `.diff2test.yml`, switch `model`, or use a BYOK `api-key` if you hit GitHub Models quotas.
   - **Fork PRs:** Pull requests from forks lack write tokens, so `mode: commit` automatically falls back to `mode: comment`.
   - **Shallow clones:** `fetch-depth: 0` is recommended; if `fetch-depth: 1` is used, `diff2test` fetches the base branch as a fallback.
 

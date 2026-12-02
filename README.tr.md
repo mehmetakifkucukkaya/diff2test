@@ -68,7 +68,7 @@ jobs:
 
 ```bash
 pip install diff-to-test
-# Opsiyonel: LiteLLM ile Anthropic, Gemini, Bedrock vb. için:
+# Opsiyonel: LiteLLM ile Bedrock, Vertex AI, Cohere vb. için:
 # pip install "diff-to-test[litellm]"
 
 # Algılanan framework, profil ve uygun diff dosyalarını inceleyin
@@ -85,13 +85,13 @@ diff2test init
 ## SSS ve Sınırlamalar
 
 - **Gizlilik — LLM'e hangi kodlar gönderilir?**
-  Yalnızca filtrelenmiş `git diff`, değişen kaynak dosya(lar) ve en fazla 2 benzer mevcut test dosyası seçtiğiniz sağlayıcıya gönderilir. %100 yerel ve ağsız kullanım için `provider: ollama` kullanabilirsiniz.
+  Yalnızca filtrelenmiş `git diff`, değişen kaynak dosya(lar) ve en fazla 2 benzer mevcut test dosyası seçtiğiniz sağlayıcıya gönderilir. %100 yerel ve ağsız kullanım için `provider: ollama` veya `provider: lmstudio` kullanabilirsiniz.
 - **Maliyet:**
-  Varsayılan `github` sağlayıcısı `GITHUB_TOKEN` üzerinden GitHub Models kullanır (GitHub Models kota/hız limitlerine tabidir). İstediğiniz zaman BYOK sağlayıcılarına (`openai`, `deepseek`, `litellm`, `ollama`) geçebilirsiniz.
+  Varsayılan `github` sağlayıcısı `GITHUB_TOKEN` üzerinden GitHub Models kullanır (GitHub Models kota/hız limitlerine tabidir). İstediğiniz zaman yerleşik sağlayıcılara (`openai`, `anthropic`, `gemini`, `deepseek`, `groq`, `openrouter`, `mistral`, `ollama`, `lmstudio`, `openai-compatible` veya `litellm`) geçebilirsiniz.
 - **Desteklenen Diller ve Framework'ler:**
   `pytest` (`python-fastapi`), `flutter test` (`dart-flutter`), `go test` (`go-testing`), `vitest` (`typescript-vitest`) ve `jest` (`typescript-jest`) için yerleşik profiller sunulur. Genel `npm test` ve `cargo test` otomatik algılaması şu an deneyseldir (varsayılan olarak `generic` profili kullanılır). Yeni framework'ler [özel YAML profilleri](docs/writing-profiles.md) ile eklenebilir.
 - **Bilinen Sınırlamalar ve Sorun Giderme:**
-  - **Hız limitleri (`429`):** Varsayılan `fail-on-error: false` sayesinde kota aşımında PR kırılmaz, uyarı yorumu bırakılır. Gerekirse `model` değiştirin veya BYOK `api-key` tanımlayın.
+  - **Hız limitleri (`429`):** Varsayılan `fail-on-error: false` sayesinde kota aşımında PR kırılmaz, uyarı yorumu bırakılır. Gerekirse `.diff2test.yml` içinde `fallback_provider` / `fallback_model` tanımlayın, `model` değiştirin veya BYOK `api-key` kullanın.
   - **Fork PR'ları:** Fork'tan açılan PR'larda yazma izni olmadığı için `mode: commit` otomatik olarak `mode: comment` moduna düşer.
   - **Shallow clone:** `fetch-depth: 0` önerilir; `fetch-depth: 1` kullanılırsa `diff2test` taban dalını otomatik fetch eder.
 
