@@ -71,3 +71,25 @@ def test_build_fix_prompt_truncates_output_tail_and_includes_guards() -> None:
     assert "log_line_200" in user
     assert "log_line_1\n" not in user
     assert "... [earlier output truncated]" in user
+
+
+def test_format_diff_lines_includes_removed_lines() -> None:
+    from diff2test.context_builder import _format_diff_lines
+
+    change = FileChange(
+        path="src/account.py",
+        status="M",
+        hunks=(
+            Hunk(
+                1,
+                3,
+                1,
+                2,
+                added_lines=(),
+                removed_lines=((2, "    if not user.is_admin:"),),
+            ),
+        ),
+        language="python",
+    )
+    formatted = _format_diff_lines(change)
+    assert "-2:     if not user.is_admin:" in formatted
