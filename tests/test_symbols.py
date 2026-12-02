@@ -2,6 +2,9 @@
 
 from pathlib import Path
 
+import pytest
+
+from diff2test import symbols as symbols_mod
 from diff2test.git_handler import enrich_with_symbols
 from diff2test.models import FileChange, Hunk
 from diff2test.symbols import extract_changed_symbols
@@ -57,3 +60,113 @@ def test_enrich_with_symbols_reads_repo_file(tmp_path: Path) -> None:
     )
     enriched = enrich_with_symbols(tmp_path, [change])
     assert enriched[0].changed_symbols == ("alpha",)
+
+
+class _FakeNode:
+    def __init__(
+        self,
+        node_type: str,
+        start_row: int,
+        end_row: int,
+        *,
+        text: bytes = b"",
+        children: tuple["_FakeNode", ...] = (),
+        fields: dict[str, "_FakeNode"] | None = None,
+    ) -> None:
+        self.type = node_type
+        self.start_point = (start_row, 0)
+        self.end_point = (end_row, 0)
+        self.text = text
+        self.children = children
+        self._fields = fields or {}
+
+    def child_by_field_name(self, name: str) -> "_FakeNode | None":
+        return self._fields.get(name)
+
+
+def test_treesitter_extraction_nested_arrow_and_rust_impl(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class_name = _FakeNode("identifier", 0, 0, text=b"Calculator")
+    method_name = _FakeNode("property_identifier", 1, 1, text=b"add")
+    method_node = _FakeNode(
+        "method_definition",
+        1,
+        3,
+        fields={"name": method_name},
+    )
+    class_node = _FakeNode(
+        "class_declaration",
+        0,
+        4,
+        children=(method_node,),
+        fields={"name": class_name},
+    )
+    arrow_name = _FakeNode("identifier", 5, 5, text=b"sum")
+    arrow_val = _FakeNode("arrow_function", 5, 6)
+    arrow_decl = _FakeNode(
+        "variable_declarator",
+        5,
+        6,
+        fields={"name": arrow_name, "value": arrow_val},
+    )
+    top_fn_name = _FakeNode("identifier", 7, 7, text=b"greet")
+    top_fn = _FakeNode("function_declaration", 7, 9, fields={"name": top_fn_name})
+    root = _FakeNode("program", 0, 9, children=(class_node, arrow_decl, top_fn))
+
+    class _FakeTree:
+        root_node = root
+
+    class _FakeParser:
+        def parse(self, _src: bytes) -> _FakeTree:
+            return _FakeTree()
+
+    monkeypatch.setattr(symbols_mod, "_get_treesitter_parser", lambda _lang: _FakeParser())
+
+    # Line 1 -> class header only -> Calculator; line 3 -> Calculator.add;
+    # line 6 -> sum; line 9 -> greet.
+    assert extract_changed_symbols("dummy", {3, 6, 9}, "typescript") == (
+        "Calculator.add",
+        "sum",
+        "greet",
+    )
+    assert extract_changed_symbols("dummy", {1}, "typescript") == ("Calculator",)
+
+    # Rust impl_item uses "type" field
+    impl_type = _FakeNode("type_identifier", 0, 0, text=b"Engine")
+    rust_fn_name = _FakeNode("identifier", 1, 1, text=b"run")
+    rust_fn = _FakeNode("function_item", 1, 3, fields={"name": rust_fn_name})
+    impl_node = _FakeNode(
+        "impl_item",
+        0,
+        4,
+        children=(rust_fn,),
+        fields={"type": impl_type},
+    )
+    rust_root = _FakeNode("source_file", 0, 4, children=(impl_node,))
+
+    class _RustTree:
+        root_node = rust_root
+
+    class _RustParser:
+        def parse(self, _src: bytes) -> _RustTree:
+            return _RustTree()
+
+    monkeypatch.setattr(symbols_mod, "_get_treesitter_parser", lambda _lang: _RustParser())
+    assert extract_changed_symbols("dummy", {2}, "rust") == ("Engine.run",)
+
+
+def test_treesitter_unavailable_or_failing_falls_back_to_regex(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ts_code = "export function greet(name: string): string {\n  return name;\n}\n"
+
+    monkeypatch.setattr(symbols_mod, "_get_treesitter_parser", lambda _lang: None)
+    assert extract_changed_symbols(ts_code, {2}, "typescript") == ("greet",)
+
+    class _BrokenParser:
+        def parse(self, _src: bytes) -> object:
+            raise RuntimeError("broken grammar")
+
+    monkeypatch.setattr(symbols_mod, "_get_treesitter_parser", lambda _lang: _BrokenParser())
+    assert extract_changed_symbols(ts_code, {2}, "typescript") == ("greet",)

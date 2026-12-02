@@ -39,6 +39,7 @@ dependencies = [
 
 [project.optional-dependencies]
 litellm = ["litellm>=1.40"]
+treesitter = ["tree-sitter-language-pack>=0.7"]
 dev = [
     "pytest>=8.0",
     "pytest-cov>=5.0",

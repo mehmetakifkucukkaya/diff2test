@@ -1,7 +1,27 @@
 """Extract changed function and class symbols from source files."""
 
 import ast
+import importlib
+import logging
 import re
+from typing import Any
+
+logger = logging.getLogger(__name__)
+
+_TS_CONTAINER_TYPES = frozenset(
+    {"class_declaration", "class_definition", "struct_item", "impl_item"}
+)
+_TS_FUNCTION_TYPES = frozenset(
+    {
+        "function_declaration",
+        "function_definition",
+        "function_item",
+        "method_declaration",
+        "method_definition",
+        "method_signature",
+    }
+)
+_TS_FUNC_VALUE_TYPES = frozenset({"arrow_function", "function_expression", "function"})
 
 _NON_PYTHON_PATTERNS: dict[str, tuple[re.Pattern[str], ...]] = {
     "go": (re.compile(r"^\s*func\s+(?:\([^)]*\)\s*)?([A-Za-z_]\w*)\s*\("),),
@@ -83,6 +103,92 @@ def _extract_regex_symbols(
     return tuple(found)
 
 
+def _get_treesitter_parser(language: str) -> Any | None:
+    try:
+        pack = importlib.import_module("tree_sitter_language_pack")
+    except ImportError:
+        return None
+    try:
+        return pack.get_parser(language)
+    except Exception as exc:  # pragma: no cover - depends on external grammar availability
+        logger.debug("tree-sitter parser unavailable for %r: %s", language, exc)
+        return None
+
+
+def _node_text(node: Any) -> str:
+    raw = getattr(node, "text", b"")
+    if isinstance(raw, bytes):
+        return raw.decode("utf-8", errors="replace").strip()
+    return str(raw).strip() if raw else ""
+
+
+def _node_name(node: Any) -> str:
+    if getattr(node, "type", "") == "impl_item":
+        target = node.child_by_field_name("type") or node.child_by_field_name("name")
+    else:
+        target = node.child_by_field_name("name")
+    return _node_text(target) if target is not None else ""
+
+
+def _extract_treesitter_symbols(
+    source_code: str,
+    changed_lines: set[int],
+    language: str,
+) -> tuple[str, ...] | None:
+    parser = _get_treesitter_parser(language)
+    if parser is None:
+        return None
+
+    try:
+        tree = parser.parse(source_code.encode("utf-8"))
+        root = tree.root_node
+    except Exception as exc:
+        logger.debug("tree-sitter parse failed for %r: %s", language, exc)
+        return None
+
+    found: list[str] = []
+
+    def _visit(node: Any, class_prefix: str | None = None) -> None:
+        start = node.start_point[0] + 1
+        end = node.end_point[0] + 1
+        if not any(start <= line <= end for line in changed_lines):
+            return
+
+        node_type = getattr(node, "type", "")
+        if node_type in _TS_CONTAINER_TYPES:
+            cname = _node_name(node)
+            before = len(found)
+            for child in getattr(node, "children", ()):
+                _visit(child, class_prefix=cname or class_prefix)
+            if len(found) == before and cname and cname not in found:
+                found.append(cname)
+            return
+
+        if node_type in _TS_FUNCTION_TYPES:
+            fname = _node_name(node)
+            if fname:
+                qualified = f"{class_prefix}.{fname}" if class_prefix else fname
+                if qualified not in found:
+                    found.append(qualified)
+            return
+
+        if node_type == "variable_declarator":
+            val = node.child_by_field_name("value")
+            if val is not None and getattr(val, "type", "") in _TS_FUNC_VALUE_TYPES:
+                vname = _node_name(node)
+                if vname:
+                    qualified = f"{class_prefix}.{vname}" if class_prefix else vname
+                    if qualified not in found:
+                        found.append(qualified)
+                return
+
+        for child in getattr(node, "children", ()):
+            _visit(child, class_prefix=class_prefix)
+
+    _visit(root)
+    return tuple(found)
+
+
 def extract_changed_symbols(
     source_code: str,
     changed_lines: set[int],
@@ -93,6 +199,11 @@ def extract_changed_symbols(
         return ()
     if language == "python":
         return _extract_python_symbols(source_code, changed_lines)
+
+    ts_result = _extract_treesitter_symbols(source_code, changed_lines, language)
+    if ts_result is not None:
+        return ts_result
+
     patterns = _NON_PYTHON_PATTERNS.get(language)
     if not patterns:
         return ()
