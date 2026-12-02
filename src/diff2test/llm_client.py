@@ -130,6 +130,126 @@ class OpenAICompatibleClient:
         raise LLMError(f"LLM request failed: {last_error}")
 
 
+class AnthropicClient:
+    """HTTP client for Anthropic's ``/v1/messages`` API."""
+
+    def __init__(
+        self,
+        *,
+        model: str,
+        api_key: str,
+        base_url: str = "https://api.anthropic.com/v1",
+        temperature: float = 0.2,
+        max_tokens: int = 4096,
+        timeout: float = 60.0,
+        max_attempts: int = 3,
+        transport: httpx.BaseTransport | None = None,
+        sleep_fn: Callable[[float], None] = time.sleep,
+    ) -> None:
+        self.base_url = base_url.rstrip("/")
+        self.model = model
+        self.api_key = api_key
+        self.temperature = temperature
+        self.max_tokens = max_tokens
+        self.timeout = timeout
+        self.max_attempts = max(1, max_attempts)
+        self._transport = transport
+        self._sleep = sleep_fn
+
+    def complete(self, messages: list[Message]) -> str:
+        """Send messages completion request with exponential backoff on 429/5xx."""
+        url = f"{self.base_url}/messages"
+        headers: dict[str, str] = {
+            "Content-Type": "application/json",
+            "x-api-key": self.api_key,
+            "anthropic-version": "2023-06-01",
+        }
+        system_parts = [m.content for m in messages if m.role == "system" and m.content]
+        chat_messages = [
+            {"role": m.role, "content": m.content} for m in messages if m.role != "system"
+        ]
+        payload: dict[str, Any] = {
+            "model": self.model,
+            "max_tokens": self.max_tokens,
+            "temperature": self.temperature,
+            "messages": chat_messages,
+        }
+        if system_parts:
+            payload["system"] = "\n\n".join(system_parts)
+
+        last_error: Exception | None = None
+        with httpx.Client(
+            timeout=self.timeout,
+            transport=self._transport,
+            follow_redirects=True,
+        ) as client:
+            for attempt in range(1, self.max_attempts + 1):
+                try:
+                    response = client.post(url, headers=headers, json=payload)
+                except httpx.TransportError as exc:
+                    last_error = exc
+                    if attempt < self.max_attempts:
+                        self._sleep(float(2 ** (attempt - 1)))
+                        continue
+                    raise LLMError(f"Network error calling {url}: {exc}") from exc
+
+                if response.status_code == 429:
+                    retry_after = response.headers.get("Retry-After")
+                    retry_hint = f" Retry-After: {retry_after}s." if retry_after else ""
+                    last_error = LLMRateLimitError(
+                        f"Rate limit (429) from {url}:{retry_hint} "
+                        f"Wait and retry, switch 'model', or configure a BYOK provider. "
+                        f"Details: {response.text[:200]}"
+                    )
+                    if attempt < self.max_attempts:
+                        delay = float(2 ** (attempt - 1))
+                        if retry_after:
+                            with contextlib.suppress(ValueError):
+                                delay = min(max(float(retry_after), delay), 30.0)
+                        self._sleep(delay)
+                        continue
+                    raise last_error
+
+                if 500 <= response.status_code < 600:
+                    last_error = LLMError(
+                        f"Server error ({response.status_code}) from {url}: {response.text[:200]}"
+                    )
+                    if attempt < self.max_attempts:
+                        self._sleep(float(2 ** (attempt - 1)))
+                        continue
+                    raise last_error
+
+                if response.status_code >= 400:
+                    raise LLMError(
+                        f"LLM API error ({response.status_code}) from {url}: {response.text[:200]}"
+                    )
+
+                try:
+                    data = response.json()
+                    blocks = data["content"]
+                    if not isinstance(blocks, list):
+                        raise TypeError("content must be a list")
+                    texts = [
+                        block["text"]
+                        for block in blocks
+                        if isinstance(block, dict)
+                        and block.get("type") == "text"
+                        and isinstance(block.get("text"), str)
+                    ]
+                    content = "\n".join(texts).strip()
+                except (ValueError, KeyError, TypeError) as exc:
+                    raise LLMError(
+                        f"Malformed LLM response payload ({response.status_code}) from {url}: "
+                        f"{response.text[:300]}"
+                    ) from exc
+
+                if not content:
+                    raise LLMError(f"Expected text content in LLM response from {url}.")
+                return content
+
+        raise LLMError(f"LLM request failed: {last_error}")
+
+
 @dataclass(frozen=True)
 class ProviderPreset:
     """Default endpoint, env var, and model for a built-in provider."""
@@ -171,6 +291,22 @@ PROVIDER_PRESETS: dict[str, ProviderPreset] = {
         base_url="https://generativelanguage.googleapis.com/v1beta/openai",
         api_key_env="GEMINI_API_KEY",
         default_model="gemini-2.5-flash",
+    ),
+    "openrouter": ProviderPreset(
+        base_url="https://openrouter.ai/api/v1",
+        api_key_env="OPENROUTER_API_KEY",
+        default_model="openai/gpt-4o-mini",
+    ),
+    "mistral": ProviderPreset(
+        base_url="https://api.mistral.ai/v1",
+        api_key_env="MISTRAL_API_KEY",
+        default_model="codestral-latest",
+    ),
+    "lmstudio": ProviderPreset(
+        base_url="http://localhost:1234/v1",
+        api_key_env=None,
+        default_model="qwen2.5-coder-7b-instruct",
+        requires_api_key=False,
     ),
 }
 
@@ -264,6 +400,21 @@ def create_client(
         return OpenAICompatibleClient(
             base_url=resolved_url,
             model=resolved_model,
+            api_key=resolved_key,
+        )
+
+    if provider == "anthropic":
+        resolved_key = (
+            api_key or env.get("DIFF2TEST_API_KEY") or env.get("ANTHROPIC_API_KEY") or None
+        )
+        if not resolved_key:
+            raise LLMError(
+                "Missing API key for provider 'anthropic'; "
+                "set ANTHROPIC_API_KEY or DIFF2TEST_API_KEY."
+            )
+        return AnthropicClient(
+            base_url=base_url or "https://api.anthropic.com/v1",
+            model=cfg.model or "claude-sonnet-4-20250514",
             api_key=resolved_key,
         )
 

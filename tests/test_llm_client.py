@@ -279,3 +279,138 @@ def test_rate_limit_error_includes_retry_after_and_guidance() -> None:
 
     assert "BYOK" in str(exc_info.value)
     assert sleeps == [4.0]
+
+
+def test_anthropic_client_success_and_system_extraction() -> None:
+    import json
+
+    import httpx
+
+    from diff2test.llm_client import AnthropicClient
+    from diff2test.models import Message
+
+    captured: dict[str, object] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["url"] = str(request.url)
+        captured["x_api_key"] = request.headers.get("x-api-key")
+        captured["version"] = request.headers.get("anthropic-version")
+        captured["body"] = json.loads(request.content.decode("utf-8"))
+        return httpx.Response(
+            200,
+            json={
+                "content": [
+                    {"type": "text", "text": "```python"},
+                    {"type": "text", "text": "def test_ok(): assert True is not False\n```"},
+                ]
+            },
+        )
+
+    client = AnthropicClient(
+        model="claude-sonnet-4-20250514",
+        api_key="ant-key",
+        transport=httpx.MockTransport(handler),
+        sleep_fn=lambda _: None,
+    )
+    reply = client.complete(
+        [
+            Message(role="system", content="sys1"),
+            Message(role="system", content="sys2"),
+            Message(role="user", content="write test"),
+        ]
+    )
+    assert "def test_ok()" in reply
+    assert captured["url"] == "https://api.anthropic.com/v1/messages"
+    assert captured["x_api_key"] == "ant-key"
+    assert captured["version"] == "2023-06-01"
+    assert captured["body"] == {
+        "model": "claude-sonnet-4-20250514",
+        "max_tokens": 4096,
+        "temperature": 0.2,
+        "system": "sys1\n\nsys2",
+        "messages": [{"role": "user", "content": "write test"}],
+    }
+
+
+def test_anthropic_client_errors_and_retries() -> None:
+    import httpx
+
+    from diff2test.llm_client import AnthropicClient, LLMRateLimitError
+    from diff2test.models import Message
+
+    msg = [Message(role="user", content="hi")]
+
+    c429 = AnthropicClient(
+        model="claude-sonnet-4-20250514",
+        api_key="ant-key",
+        max_attempts=2,
+        transport=httpx.MockTransport(lambda _: httpx.Response(429, text="quota")),
+        sleep_fn=lambda _: None,
+    )
+    with pytest.raises(LLMRateLimitError):
+        c429.complete(msg)
+
+    c401 = AnthropicClient(
+        model="claude-sonnet-4-20250514",
+        api_key="bad",
+        transport=httpx.MockTransport(lambda _: httpx.Response(401, text="invalid")),
+        sleep_fn=lambda _: None,
+    )
+    with pytest.raises(LLMError, match="401"):
+        c401.complete(msg)
+
+    c500 = AnthropicClient(
+        model="claude-sonnet-4-20250514",
+        api_key="ant-key",
+        max_attempts=1,
+        transport=httpx.MockTransport(lambda _: httpx.Response(500, text="boom")),
+        sleep_fn=lambda _: None,
+    )
+    with pytest.raises(LLMError, match="500"):
+        c500.complete(msg)
+
+    cmalformed = AnthropicClient(
+        model="claude-sonnet-4-20250514",
+        api_key="ant-key",
+        transport=httpx.MockTransport(lambda _: httpx.Response(200, json={"content": []})),
+        sleep_fn=lambda _: None,
+    )
+    with pytest.raises(LLMError, match="Expected text content"):
+        cmalformed.complete(msg)
+
+
+def test_create_client_anthropic_openrouter_mistral_and_lmstudio() -> None:
+    from diff2test.llm_client import AnthropicClient, OpenAICompatibleClient
+
+    with pytest.raises(LLMError, match="ANTHROPIC_API_KEY"):
+        create_client(Config(provider="anthropic"), environ={})
+
+    ant = create_client(Config(provider="anthropic"), environ={"ANTHROPIC_API_KEY": "ant-123"})
+    assert isinstance(ant, AnthropicClient)
+    assert ant.model == "claude-sonnet-4-20250514"
+    assert ant.api_key == "ant-123"
+
+    ant_byok = create_client(
+        Config(provider="anthropic", model="claude-haiku-4-20250514"),
+        environ={"DIFF2TEST_API_KEY": "diff-key"},
+    )
+    assert isinstance(ant_byok, AnthropicClient)
+    assert ant_byok.model == "claude-haiku-4-20250514"
+    assert ant_byok.api_key == "diff-key"
+
+    openrouter = create_client(
+        Config(provider="openrouter"), environ={"OPENROUTER_API_KEY": "or-key"}
+    )
+    assert isinstance(openrouter, OpenAICompatibleClient)
+    assert openrouter.base_url == "https://openrouter.ai/api/v1"
+    assert openrouter.model == "openai/gpt-4o-mini"
+
+    mistral = create_client(Config(provider="mistral"), environ={"MISTRAL_API_KEY": "ms-key"})
+    assert isinstance(mistral, OpenAICompatibleClient)
+    assert mistral.base_url == "https://api.mistral.ai/v1"
+    assert mistral.model == "codestral-latest"
+
+    lmstudio = create_client(Config(provider="lmstudio"), environ={})
+    assert isinstance(lmstudio, OpenAICompatibleClient)
+    assert lmstudio.base_url == "http://localhost:1234/v1"
+    assert lmstudio.api_key is None
