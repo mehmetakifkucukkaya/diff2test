@@ -196,7 +196,11 @@ def collect_source_context(repo_root: Path, change: FileChange, max_lines: int =
     if len(lines) <= max_lines:
         content = raw
     else:
-        changed_lines = {line_no for hunk in change.hunks for line_no, _ in hunk.added_lines}
+        changed_lines = {
+            line_no
+            for hunk in change.hunks
+            for line_no, _ in (*hunk.added_lines, *hunk.removed_lines)
+        }
         selected: set[int] = set()
         for idx, line in enumerate(lines, start=1):
             if line.lstrip().startswith(_IMPORT_PREFIXES):
@@ -228,8 +232,11 @@ def collect_source_context(repo_root: Path, change: FileChange, max_lines: int =
 
 
 def _format_diff_lines(change: FileChange) -> str:
-    lines = [f"+{line_no}: {text}" for hunk in change.hunks for line_no, text in hunk.added_lines]
-    return "\n".join(lines) if lines else "(no added lines)"
+    lines: list[str] = []
+    for hunk in change.hunks:
+        lines.extend(f"-{line_no}: {text}" for line_no, text in hunk.removed_lines)
+        lines.extend(f"+{line_no}: {text}" for line_no, text in hunk.added_lines)
+    return "\n".join(lines) if lines else "(no changed lines)"
 
 
 def _format_example_tests(example_tests: tuple[tuple[str, str], ...]) -> str:
