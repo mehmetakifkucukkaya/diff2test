@@ -83,24 +83,66 @@ def _base_test_parts(
     return test_parent, f"test_{stem}", ext or ".txt"
 
 
+def _resolve_profile_dir(
+    change: FileChange,
+    framework: str | None,
+    profile: Profile,
+) -> PurePosixPath:
+    if profile.language == "generic" and profile.test_dir.strip("/") == "tests":
+        parent, _, _ = _base_test_parts(change, framework)
+        return parent
+
+    norm_dir = profile.test_dir.strip()
+    if norm_dir in {".", "./"}:
+        return PurePosixPath(change.path.replace("\\", "/")).parent
+
+    lang = change.language or ("" if profile.language == "generic" else profile.language)
+    rel = _strip_source_root(change.path.replace("\\", "/"), lang)
+    base_dir = PurePosixPath(norm_dir.strip("/"))
+    return base_dir / rel.parent if str(rel.parent) != "." else base_dir
+
+
+def _has_concrete_file_pattern(pattern: str) -> bool:
+    if any(ch in pattern for ch in "*?["):
+        return False
+    return "{stem}" in pattern or "{name}" in pattern
+
+
 def resolve_test_path(
     repo_root: Path,
     change: FileChange,
     framework: str | None = None,
+    *,
+    profile: Profile | None = None,
 ) -> Path:
     """Resolve a non-colliding repo-relative test file path for ``change``."""
     parent, base_stem, suffix = _base_test_parts(change, framework)
-    candidate = Path(*(parent.parts if str(parent) != "." else ())) / f"{base_stem}{suffix}"
-    if not (repo_root / candidate).exists():
-        return candidate
+    use_profile_pattern = False
+    raw_stem = PurePosixPath(change.path.replace("\\", "/")).stem
+    raw_ext = PurePosixPath(change.path).suffix.lstrip(".")
+    pattern = ""
 
-    suffix_tag = "_diff2test"
-    attempt = 1
+    if profile is not None:
+        parent = _resolve_profile_dir(change, framework, profile)
+        pattern = profile.test_file_pattern.strip()
+        use_profile_pattern = _has_concrete_file_pattern(pattern)
+
+    dir_path = Path(*(parent.parts if str(parent) != "." else ()))
+
+    def _candidate(attempt: int) -> Path:
+        tag = "" if attempt == 0 else ("_diff2test" if attempt == 1 else f"_diff2test_{attempt}")
+        if use_profile_pattern:
+            stem_val = f"{raw_stem}{tag}"
+            filename = pattern.format(stem=stem_val, name=stem_val, ext=raw_ext)
+        else:
+            filename = f"{base_stem}{tag}{suffix}"
+        return dir_path / filename
+
+    attempt = 0
     while True:
-        tag = suffix_tag if attempt == 1 else f"{suffix_tag}_{attempt}"
-        alt = Path(*(parent.parts if str(parent) != "." else ())) / f"{base_stem}{tag}{suffix}"
-        if not (repo_root / alt).exists():
-            return alt
+        candidate = _candidate(attempt)
+        if not (repo_root / candidate).exists():
+            return candidate
         attempt += 1
 
 
@@ -128,7 +170,39 @@ def _tokenize(text: str) -> set[str]:
     return {tok for tok in re.split(r"[^a-zA-Z0-9]+", text.lower()) if tok}
 
 
-def find_example_tests(repo_root: Path, change: FileChange, limit: int = 2) -> list[Path]:
+def _collect_profile_candidates(
+    repo_root: Path,
+    change: FileChange,
+    profile: Profile,
+) -> list[Path]:
+    source_posix = change.path.replace("\\", "/")
+    seen: set[str] = set()
+    candidates: list[Path] = []
+    for pattern in profile.example_globs:
+        broad_dir_glob = pattern.endswith(("/**", "/*"))
+        for abs_path in repo_root.glob(pattern):
+            if not abs_path.is_file():
+                continue
+            rel_path = abs_path.relative_to(repo_root)
+            if any(part in _IGNORED_SCAN_DIRS for part in rel_path.parts):
+                continue
+            posix = rel_path.as_posix()
+            if posix == source_posix or posix in seen:
+                continue
+            if broad_dir_glob and not _is_candidate_test_file(rel_path, change.language):
+                continue
+            seen.add(posix)
+            candidates.append(rel_path)
+    return candidates
+
+
+def find_example_tests(
+    repo_root: Path,
+    change: FileChange,
+    limit: int = 2,
+    *,
+    profile: Profile | None = None,
+) -> list[Path]:
     """Find up to ``limit`` relevant existing test files (repo-relative) for style cloning."""
     if limit <= 0 or not repo_root.is_dir():
         return []
@@ -138,14 +212,21 @@ def find_example_tests(repo_root: Path, change: FileChange, limit: int = 2) -> l
     source_dir_parts = set(p.lower() for p in source_rel.parent.parts if p != ".")
     source_tokens = _tokenize(source_rel.as_posix())
 
-    scored: list[tuple[float, str, Path]] = []
-    for abs_path in repo_root.rglob("*"):
-        if not abs_path.is_file():
-            continue
-        rel_path = abs_path.relative_to(repo_root)
-        if not _is_candidate_test_file(rel_path, change.language):
-            continue
+    candidate_paths: list[Path] = []
+    if profile is not None and profile.example_globs:
+        candidate_paths = _collect_profile_candidates(repo_root, change, profile)
 
+    if not candidate_paths:
+        for abs_path in repo_root.rglob("*"):
+            if not abs_path.is_file():
+                continue
+            rel_path = abs_path.relative_to(repo_root)
+            if _is_candidate_test_file(rel_path, change.language):
+                candidate_paths.append(rel_path)
+
+    scored: list[tuple[float, str, Path]] = []
+    for rel_path in candidate_paths:
+        abs_path = repo_root / rel_path
         posix = rel_path.as_posix()
         stem_lower = rel_path.stem.lower()
         score = 0.0
@@ -196,7 +277,11 @@ def collect_source_context(repo_root: Path, change: FileChange, max_lines: int =
     if len(lines) <= max_lines:
         content = raw
     else:
-        changed_lines = {line_no for hunk in change.hunks for line_no, _ in hunk.added_lines}
+        changed_lines = {
+            line_no
+            for hunk in change.hunks
+            for line_no, _ in (*hunk.added_lines, *hunk.removed_lines)
+        }
         selected: set[int] = set()
         for idx, line in enumerate(lines, start=1):
             if line.lstrip().startswith(_IMPORT_PREFIXES):
@@ -228,8 +313,11 @@ def collect_source_context(repo_root: Path, change: FileChange, max_lines: int =
 
 
 def _format_diff_lines(change: FileChange) -> str:
-    lines = [f"+{line_no}: {text}" for hunk in change.hunks for line_no, text in hunk.added_lines]
-    return "\n".join(lines) if lines else "(no added lines)"
+    lines: list[str] = []
+    for hunk in change.hunks:
+        lines.extend(f"-{line_no}: {text}" for line_no, text in hunk.removed_lines)
+        lines.extend(f"+{line_no}: {text}" for line_no, text in hunk.added_lines)
+    return "\n".join(lines) if lines else "(no changed lines)"
 
 
 def _format_example_tests(example_tests: tuple[tuple[str, str], ...]) -> str:
@@ -253,11 +341,13 @@ def build_context(
         else:
             active_profile = select_profile(cfg.framework, repo_root=repo_root)
 
-    example_paths = find_example_tests(repo_root, change, limit=2)
+    example_paths = find_example_tests(repo_root, change, limit=2, profile=active_profile)
     example_tests = tuple(
         (rel.as_posix(), read_truncated(repo_root / rel, max_lines=200)) for rel in example_paths
     )
-    target_path = resolve_test_path(repo_root, change, framework=cfg.framework).as_posix()
+    target_path = resolve_test_path(
+        repo_root, change, framework=cfg.framework, profile=active_profile
+    ).as_posix()
     source_code = collect_source_context(repo_root, change)
 
     instructions = active_profile.instructions.strip()

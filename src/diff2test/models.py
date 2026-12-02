@@ -35,13 +35,14 @@ class Config:
 
 @dataclass(frozen=True)
 class Hunk:
-    """Single diff hunk with added lines."""
+    """Single diff hunk with added and removed lines."""
 
     old_start: int
     old_len: int
     new_start: int
     new_len: int
     added_lines: tuple[tuple[int, str], ...] = ()
+    removed_lines: tuple[tuple[int, str], ...] = ()
 
 
 @dataclass(frozen=True)

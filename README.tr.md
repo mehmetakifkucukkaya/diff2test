@@ -94,6 +94,7 @@ diff2test init
   - **Hız limitleri (`429`):** Varsayılan `fail-on-error: false` sayesinde kota aşımında PR kırılmaz, uyarı yorumu bırakılır. Gerekirse `.diff2test.yml` içinde `fallback_provider` / `fallback_model` tanımlayın, `model` değiştirin veya BYOK `api-key` kullanın.
   - **Fork PR'ları:** Fork'tan açılan PR'larda yazma izni olmadığı için `mode: commit` otomatik olarak `mode: comment` moduna düşer.
   - **Shallow clone:** `fetch-depth: 0` önerilir; `fetch-depth: 1` kullanılırsa `diff2test` taban dalını otomatik fetch eder.
+  - **Üretilen assertion'ları gözden geçirin:** Self-healing döngüsü testlerin mevcut koda karşı geçtiğini doğrular, ancak kaynak kodun iş mantığına uygun olduğunu garanti etmez. Hatalı bir davranışın geçen test olarak kalıcılaşmaması için PR'lardaki beklenen değerleri mutlaka inceleyin.
 
 ## Dokümantasyon
 

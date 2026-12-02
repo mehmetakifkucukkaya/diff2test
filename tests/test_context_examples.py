@@ -41,3 +41,33 @@ def test_read_truncated_caps_lines(tmp_path: Path) -> None:
     clipped = read_truncated(file_path, max_lines=3)
     assert clipped.splitlines()[:3] == ["line_0", "line_1", "line_2"]
     assert clipped.endswith("... [truncated]")
+
+
+def test_find_example_tests_uses_profile_example_globs(tmp_path: Path) -> None:
+    from diff2test.context_builder import build_context
+    from diff2test.models import Config
+    from diff2test.profiles import Profile
+
+    _write(tmp_path / "src" / "calc.py", "def add(a, b): return a + b\n")
+    _write(tmp_path / "spec" / "check_calc.py", "def check_add(): assert 1 + 1 == 2\n")
+
+    custom = Profile(
+        name="custom-spec",
+        language="python",
+        framework="pytest",
+        test_dir="spec",
+        test_file_pattern="check_{stem}.py",
+        example_globs=("spec/**/check_*.py",),
+        instructions="Use check_* style.",
+        forbidden_patterns=(),
+    )
+    change = FileChange(path="src/calc.py", status="M", language="python")
+
+    # Default scan does not recognize check_*.py, but profile.example_globs does
+    assert find_example_tests(tmp_path, change) == []
+    found = find_example_tests(tmp_path, change, profile=custom)
+    assert [p.as_posix() for p in found] == ["spec/check_calc.py"]
+
+    ctx = build_context(tmp_path, change, Config(framework="pytest"), profile=custom)
+    assert ctx.target_test_path == "spec/check_calc_diff2test.py"
+    assert [p for p, _ in ctx.example_tests] == ["spec/check_calc.py"]

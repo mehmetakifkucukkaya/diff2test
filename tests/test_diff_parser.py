@@ -79,3 +79,33 @@ def test_parse_diff_handles_quoted_octal_non_ascii_paths() -> None:
     assert changes[0].path == "i\u015f\u0131k.py"
     assert changes[0].language == "python"
     assert changes[0].status == "A"
+
+
+def test_parse_deletion_only_diff_and_enrich_symbols(tmp_path) -> None:
+    from diff2test.git_handler import enrich_with_symbols
+
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "account.py").write_text(
+        "def delete_account(user):\n    return perform_delete(user)\n",
+        encoding="utf-8",
+    )
+    diff_text = (
+        "diff --git a/src/account.py b/src/account.py\n"
+        "index 1111111..2222222 100644\n"
+        "--- a/src/account.py\n"
+        "+++ b/src/account.py\n"
+        "@@ -1,4 +1,2 @@\n"
+        " def delete_account(user):\n"
+        "-    if not user.is_admin:\n"
+        "-        raise PermissionError('forbidden')\n"
+        "     return perform_delete(user)\n"
+    )
+    changes = parse_diff(diff_text)
+    assert len(changes) == 1
+    assert changes[0].hunks[0].added_lines == ()
+    assert changes[0].hunks[0].removed_lines == (
+        (2, "    if not user.is_admin:"),
+        (2, "        raise PermissionError('forbidden')"),
+    )
+    enriched = enrich_with_symbols(tmp_path, changes)
+    assert enriched[0].changed_symbols == ("delete_account",)

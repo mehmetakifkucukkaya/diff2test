@@ -160,23 +160,170 @@ _LANG_ASSERTION_RE: dict[str, re.Pattern[str]] = {
 }
 
 
-def _count_python_tests_and_assertions(tree: ast.AST) -> tuple[int, int]:
-    test_funcs = 0
-    assertions = 0
-    for node in ast.walk(tree):
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith(
-            "test_"
+def _is_constant_falsy(node: ast.expr) -> bool:
+    if isinstance(node, ast.Constant):
+        return not bool(node.value)
+    if isinstance(node, (ast.List, ast.Tuple, ast.Dict, ast.Set)):
+        if isinstance(node, ast.Dict):
+            return len(node.keys) == 0
+        return len(node.elts) == 0
+    return False
+
+
+def _is_constant_truthy(node: ast.expr) -> bool:
+    return isinstance(node, ast.Constant) and bool(node.value)
+
+
+def _is_tautological_assert(test: ast.expr) -> bool:
+    if _is_constant_truthy(test):
+        return True
+    if isinstance(test, ast.UnaryOp) and isinstance(test.op, ast.Not):
+        return _is_constant_falsy(test.operand)
+    if isinstance(test, ast.Compare):
+        operands = [test.left, *test.comparators]
+        if all(isinstance(op, ast.Constant) for op in operands):
+            return True
+        if (
+            len(test.ops) == 1
+            and isinstance(test.ops[0], (ast.Eq, ast.Is, ast.LtE, ast.GtE))
+            and ast.dump(test.left) == ast.dump(test.comparators[0])
         ):
-            test_funcs += 1
-        elif isinstance(node, ast.Assert):
-            assertions += 1
-        elif isinstance(node, ast.Call):
-            func = node.func
-            if (isinstance(func, ast.Attribute) and func.attr in {"raises", "assertRaises"}) or (
-                isinstance(func, ast.Name) and func.id.startswith("assert")
+            return True
+    return False
+
+
+def _is_weak_assert(test: ast.expr) -> bool:
+    if isinstance(test, ast.Call):
+        func = test.func
+        if isinstance(func, ast.Name) and func.id in {"isinstance", "hasattr", "callable"}:
+            return True
+    if isinstance(test, ast.Compare):
+        if len(test.ops) == 1 and isinstance(test.ops[0], (ast.IsNot, ast.NotEq, ast.Is)):
+            left_none = isinstance(test.left, ast.Constant) and test.left.value is None
+            right_none = (
+                isinstance(test.comparators[0], ast.Constant) and test.comparators[0].value is None
+            )
+            if left_none or right_none:
+                return True
+        return False
+    return True
+
+
+def _is_assertion_call(node: ast.Call) -> bool:
+    func = node.func
+    return (isinstance(func, ast.Attribute) and func.attr in {"raises", "assertRaises"}) or (
+        isinstance(func, ast.Name) and func.id.startswith("assert")
+    )
+
+
+def _subtree_has_assertion(nodes: list[ast.stmt]) -> bool:
+    for stmt in nodes:
+        for child in ast.walk(stmt):
+            if isinstance(child, ast.Assert) or (
+                isinstance(child, ast.Call) and _is_assertion_call(child)
             ):
-                assertions += 1
-    return test_funcs, assertions
+                return True
+    return False
+
+
+def _analyze_python_ast(tree: ast.AST) -> tuple[int, int, int, list[str]]:
+    test_funcs = 0
+    live_assertions = 0
+    strong_assertions = 0
+    ast_violations: list[str] = []
+
+    def _visit_node(node: ast.AST) -> None:
+        nonlocal test_funcs, live_assertions, strong_assertions
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            if node.name.startswith("test_"):
+                test_funcs += 1
+            for child in ast.iter_child_nodes(node):
+                _visit_node(child)
+            return
+
+        if isinstance(node, ast.If):
+            if _is_constant_falsy(node.test):
+                if _subtree_has_assertion(node.body):
+                    ast_violations.append("unreachable assertion inside falsy branch")
+                for child in node.orelse:
+                    _visit_node(child)
+                return
+            if _is_constant_truthy(node.test):
+                for child in node.body:
+                    _visit_node(child)
+                if _subtree_has_assertion(node.orelse):
+                    ast_violations.append("unreachable assertion inside falsy branch")
+                return
+            for child in (*node.body, *node.orelse):
+                _visit_node(child)
+            return
+
+        if isinstance(node, ast.While):
+            if _is_constant_falsy(node.test):
+                if _subtree_has_assertion(node.body):
+                    ast_violations.append("unreachable assertion inside falsy branch")
+                return
+            for child in (*node.body, *node.orelse):
+                _visit_node(child)
+            return
+
+        if isinstance(node, ast.Assert):
+            if _is_tautological_assert(node.test):
+                ast_violations.append("tautological assertion detected")
+                return
+            live_assertions += 1
+            if not _is_weak_assert(node.test):
+                strong_assertions += 1
+            return
+
+        if isinstance(node, ast.Call) and _is_assertion_call(node):
+            live_assertions += 1
+            strong_assertions += 1
+            return
+
+        for child in ast.iter_child_nodes(node):
+            _visit_node(child)
+
+    _visit_node(tree)
+    return test_funcs, live_assertions, strong_assertions, list(dict.fromkeys(ast_violations))
+
+
+def _count_python_tests_and_assertions(tree: ast.AST) -> tuple[int, int]:
+    test_funcs, live_assertions, _, _ = _analyze_python_ast(tree)
+    return test_funcs, live_assertions
+
+
+def _references_any_symbol(
+    code: str,
+    language: str,
+    symbols: tuple[str, ...],
+    tree: ast.AST | None = None,
+) -> bool:
+    tokens: set[str] = set()
+    for sym in symbols:
+        if sym:
+            tokens.add(sym)
+            leaf = sym.split(".")[-1]
+            if leaf:
+                tokens.add(leaf)
+    if not tokens:
+        return True
+
+    if language == "python" and tree is not None:
+        referenced: set[str] = set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Name):
+                referenced.add(node.id)
+            elif isinstance(node, ast.Attribute):
+                referenced.add(node.attr)
+            elif isinstance(node, ast.alias):
+                if node.name:
+                    referenced.add(node.name.split(".")[-1])
+                if node.asname:
+                    referenced.add(node.asname)
+        return bool(tokens & referenced)
+
+    return any(re.search(rf"\b{re.escape(tok)}\b", code) for tok in tokens)
 
 
 def count_assertions(code: str, language: str) -> tuple[int, int]:
@@ -197,18 +344,22 @@ def check_guards(
     *,
     forbidden_patterns: tuple[str, ...] = (),
     min_assertions: int = 1,
+    required_symbols: tuple[str, ...] = (),
 ) -> list[str]:
     """Check generated test ``code`` for hollow tests, syntax errors, and weakened assertions."""
     violations: list[str] = []
     if not code.strip():
         return ["generated test code is empty"]
 
+    tree: ast.AST | None = None
+    strong_assertions = 0
     if language == "python":
         try:
             tree = ast.parse(code)
         except SyntaxError as exc:
             return [f"python syntax error: {exc.msg}"]
-        test_funcs, assertions = _count_python_tests_and_assertions(tree)
+        test_funcs, assertions, strong_assertions, ast_violations = _analyze_python_ast(tree)
+        violations.extend(ast_violations)
     else:
         test_funcs, assertions = count_assertions(code, language)
 
@@ -217,20 +368,34 @@ def check_guards(
     if assertions < min_assertions:
         violations.append(f"assertion count ({assertions}) is below minimum ({min_assertions})")
 
+    if required_symbols and not _references_any_symbol(code, language, required_symbols, tree=tree):
+        violations.append(
+            f"generated test does not reference any changed symbol ({', '.join(required_symbols)})"
+        )
+
     patterns = tuple(dict.fromkeys((*_DEFAULT_FORBIDDEN_PATTERNS, *forbidden_patterns)))
     for pattern in patterns:
         if pattern and pattern in code:
             violations.append(f"forbidden pattern detected: {pattern}")
 
     if previous is not None:
+        prev_strong = 0
         try:
-            _, prev_assertions = count_assertions(previous, language)
+            if language == "python":
+                prev_tree = ast.parse(previous)
+                _, prev_assertions, prev_strong, _ = _analyze_python_ast(prev_tree)
+            else:
+                _, prev_assertions = count_assertions(previous, language)
         except SyntaxError:
             prev_assertions = 0
         if assertions < prev_assertions:
             violations.append(f"assertion count decreased from {prev_assertions} to {assertions}")
+        elif language == "python" and strong_assertions < prev_strong:
+            violations.append(
+                f"strong assertion count decreased from {prev_strong} to {strong_assertions}"
+            )
 
-    return violations
+    return list(dict.fromkeys(violations))
 
 
 def generate_with_healing(
@@ -265,6 +430,7 @@ def generate_with_healing(
                 ctx.source_file.language,
                 forbidden_patterns=active_profile.forbidden_patterns,
                 min_assertions=active_profile.min_assertions,
+                required_symbols=ctx.source_file.changed_symbols,
             )
 
             if violations:
