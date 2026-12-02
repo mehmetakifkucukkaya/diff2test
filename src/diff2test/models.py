@@ -21,6 +21,8 @@ class Config:
     profile: str = "auto"
     provider: str = "github"
     model: str | None = None
+    fallback_provider: str | None = None
+    fallback_model: str | None = None
     base_ref: str = "origin/main"
     max_files: int = 5
     max_diff_lines: int = 500

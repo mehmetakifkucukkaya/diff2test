@@ -82,3 +82,16 @@ def test_load_yaml_config_invalid_raises_config_error(tmp_path: Path, content: s
     (tmp_path / CONFIG_FILENAME).write_text(content, encoding="utf-8")
     with pytest.raises(ConfigError):
         load_yaml_config(tmp_path)
+
+
+def test_load_yaml_config_parses_fallback_fields(tmp_path: Path) -> None:
+    (tmp_path / CONFIG_FILENAME).write_text(
+        "provider: github\n"
+        "model: openai/gpt-4.1\n"
+        "fallback_provider: groq\n"
+        "fallback_model: llama-3.3-70b-versatile\n",
+        encoding="utf-8",
+    )
+    loaded = load_yaml_config(tmp_path)
+    assert loaded["fallback_provider"] == "groq"
+    assert loaded["fallback_model"] == "llama-3.3-70b-versatile"

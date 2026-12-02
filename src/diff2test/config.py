@@ -63,7 +63,17 @@ DEFAULT_EXCLUDES: tuple[str, ...] = (
 )
 _POSITIVE_INT_FIELDS = frozenset({"max_files", "max_diff_lines", "max_retries", "test_timeout_sec"})
 _STRING_FIELDS = frozenset(
-    {"test_command", "framework", "profile", "provider", "model", "base_ref", "extra_instructions"}
+    {
+        "test_command",
+        "framework",
+        "profile",
+        "provider",
+        "model",
+        "fallback_provider",
+        "fallback_model",
+        "base_ref",
+        "extra_instructions",
+    }
 )
 _KNOWN_FIELDS = frozenset(f.name for f in fields(Config))
 

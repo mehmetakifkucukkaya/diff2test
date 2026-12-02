@@ -414,3 +414,72 @@ def test_create_client_anthropic_openrouter_mistral_and_lmstudio() -> None:
     assert isinstance(lmstudio, OpenAICompatibleClient)
     assert lmstudio.base_url == "http://localhost:1234/v1"
     assert lmstudio.api_key is None
+
+
+def test_fallback_llm_client_behavior() -> None:
+    from diff2test.llm_client import FallbackLLMClient, LLMRateLimitError
+    from diff2test.models import Message
+
+    msgs = [Message(role="user", content="hi")]
+
+    class _OkClient:
+        def __init__(self, out: str) -> None:
+            self.out = out
+            self.called = 0
+
+        def complete(self, messages):
+            self.called += 1
+            return self.out
+
+    class _RateLimitedClient:
+        def complete(self, messages):
+            raise LLMRateLimitError("429 quota")
+
+    class _FatalClient:
+        def complete(self, messages):
+            raise LLMError("401 bad key")
+
+    fb_unused = _OkClient("fallback")
+    primary_ok = _OkClient("primary")
+    assert FallbackLLMClient(primary=primary_ok, fallback=fb_unused).complete(msgs) == "primary"
+    assert fb_unused.called == 0
+
+    fb_used = _OkClient("fallback-ok")
+    assert (
+        FallbackLLMClient(primary=_RateLimitedClient(), fallback=fb_used).complete(msgs)
+        == "fallback-ok"
+    )
+    assert fb_used.called == 1
+
+    fb_never = _OkClient("never")
+    with pytest.raises(LLMError, match="401"):
+        FallbackLLMClient(primary=_FatalClient(), fallback=fb_never).complete(msgs)
+    assert fb_never.called == 0
+
+
+def test_create_client_with_fallback_model_and_provider() -> None:
+    from diff2test.llm_client import FallbackLLMClient, OpenAICompatibleClient
+
+    same_prov = create_client(
+        Config(provider="github", model="openai/gpt-4.1", fallback_model="openai/gpt-4o-mini"),
+        environ={"GITHUB_TOKEN": "ghs_123"},
+    )
+    assert isinstance(same_prov, FallbackLLMClient)
+    assert isinstance(same_prov.primary, OpenAICompatibleClient)
+    assert isinstance(same_prov.fallback, OpenAICompatibleClient)
+    assert same_prov.primary.model == "openai/gpt-4.1"
+    assert same_prov.fallback.model == "openai/gpt-4o-mini"
+    assert same_prov.fallback.api_key == "ghs_123"
+
+    cross_prov = create_client(
+        Config(
+            provider="github",
+            fallback_provider="groq",
+            fallback_model="llama-3.3-70b-versatile",
+        ),
+        environ={"GITHUB_TOKEN": "ghs_123", "GROQ_API_KEY": "gsk_456"},
+    )
+    assert isinstance(cross_prov, FallbackLLMClient)
+    assert isinstance(cross_prov.fallback, OpenAICompatibleClient)
+    assert cross_prov.fallback.base_url == "https://api.groq.com/openai/v1"
+    assert cross_prov.fallback.api_key == "gsk_456"

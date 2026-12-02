@@ -2,6 +2,7 @@
 
 import contextlib
 import importlib
+import logging
 import os
 import re
 import time
@@ -12,6 +13,8 @@ from typing import Any, Protocol, runtime_checkable
 import httpx
 
 from diff2test.models import Config, Message
+
+logger = logging.getLogger(__name__)
 
 
 class LLMError(RuntimeError):
@@ -372,31 +375,40 @@ def resolve_default_provider(
     return "github"
 
 
-def create_client(
-    cfg: Config,
+class FallbackLLMClient:
+    """LLM client wrapper that falls back to a secondary client on rate limits (429)."""
+
+    def __init__(self, *, primary: LLMClient, fallback: LLMClient) -> None:
+        self.primary = primary
+        self.fallback = fallback
+
+    def complete(self, messages: list[Message]) -> str:
+        """Call primary client, falling back to secondary on ``LLMRateLimitError``."""
+        try:
+            return self.primary.complete(messages)
+        except LLMRateLimitError as exc:
+            logger.warning("Primary LLM rate-limited (%s); switching to fallback client.", exc)
+            return self.fallback.complete(messages)
+
+
+def _build_provider_client(
+    provider: str,
+    model: str | None,
     *,
-    api_key: str | None = None,
-    base_url: str | None = None,
-    environ: Mapping[str, str] | None = None,
+    api_key: str | None,
+    base_url: str | None,
+    env: Mapping[str, str],
 ) -> LLMClient:
-    """Create an ``LLMClient`` configured for ``cfg.provider``."""
-    env = os.environ if environ is None else environ
-    fake_response = env.get("DIFF2TEST_FAKE_LLM_RESPONSE", "").strip()
-    if fake_response:
-        return StaticLLMClient(fake_response)
-
-    provider = resolve_default_provider(cfg.provider, env)
-
     if provider == "litellm":
         resolved_key = api_key or env.get("DIFF2TEST_API_KEY") or None
-        return LiteLLMClient(model=cfg.model or "gpt-4o-mini", api_key=resolved_key)
+        return LiteLLMClient(model=model or "gpt-4o-mini", api_key=resolved_key)
 
     if provider == "openai-compatible":
         resolved_url = base_url or env.get("DIFF2TEST_BASE_URL", "")
         if not resolved_url:
             raise LLMError("Provider 'openai-compatible' requires base_url or DIFF2TEST_BASE_URL.")
         resolved_key = api_key or env.get("DIFF2TEST_API_KEY") or None
-        resolved_model = cfg.model or "gpt-4o-mini"
+        resolved_model = model or "gpt-4o-mini"
         return OpenAICompatibleClient(
             base_url=resolved_url,
             model=resolved_model,
@@ -414,13 +426,13 @@ def create_client(
             )
         return AnthropicClient(
             base_url=base_url or "https://api.anthropic.com/v1",
-            model=cfg.model or "claude-sonnet-4-20250514",
+            model=model or "claude-sonnet-4-20250514",
             api_key=resolved_key,
         )
 
     preset = PROVIDER_PRESETS.get(provider)
     if preset is None:
-        raise LLMError(f"Unsupported LLM provider: {cfg.provider!r}.")
+        raise LLMError(f"Unsupported LLM provider: {provider!r}.")
 
     resolved_key = api_key or env.get("DIFF2TEST_API_KEY") or None
     if not resolved_key and preset.api_key_env:
@@ -434,9 +446,46 @@ def create_client(
 
     return OpenAICompatibleClient(
         base_url=base_url or preset.base_url,
-        model=cfg.model or preset.default_model,
+        model=model or preset.default_model,
         api_key=resolved_key,
     )
+
+
+def create_client(
+    cfg: Config,
+    *,
+    api_key: str | None = None,
+    base_url: str | None = None,
+    environ: Mapping[str, str] | None = None,
+) -> LLMClient:
+    """Create an ``LLMClient`` configured for ``cfg.provider``."""
+    env = os.environ if environ is None else environ
+    fake_response = env.get("DIFF2TEST_FAKE_LLM_RESPONSE", "").strip()
+    if fake_response:
+        return StaticLLMClient(fake_response)
+
+    primary_provider = resolve_default_provider(cfg.provider, env)
+    primary = _build_provider_client(
+        primary_provider,
+        cfg.model,
+        api_key=api_key,
+        base_url=base_url,
+        env=env,
+    )
+
+    if cfg.fallback_provider or cfg.fallback_model:
+        fb_provider = resolve_default_provider(cfg.fallback_provider or primary_provider, env)
+        same_provider = fb_provider == primary_provider
+        fallback = _build_provider_client(
+            fb_provider,
+            cfg.fallback_model,
+            api_key=api_key if same_provider else None,
+            base_url=base_url if same_provider else None,
+            env=env,
+        )
+        return FallbackLLMClient(primary=primary, fallback=fallback)
+
+    return primary
 
 
 _FENCED_BLOCK_RE = re.compile(r"```[a-zA-Z0-9_+-]*\r?\n(.*?)```", re.DOTALL)
