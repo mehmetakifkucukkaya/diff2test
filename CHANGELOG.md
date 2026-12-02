@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.3.0](https://github.com/mehmetakifkucukkaya/diff2test/compare/v0.2.0...v0.3.0) (2026-12-02)
+
+
+### Features
+
+* **llm:** add fallback_provider and fallback_model on rate limits ([#43](https://github.com/mehmetakifkucukkaya/diff2test/issues/43)) ([9076172](https://github.com/mehmetakifkucukkaya/diff2test/commit/90761723cec9f3d2601eb915a9ce75240c0f13d4))
+* **llm:** add native anthropic client and openrouter, mistral, lmstudio presets ([#41](https://github.com/mehmetakifkucukkaya/diff2test/issues/41)) ([e4c9f02](https://github.com/mehmetakifkucukkaya/diff2test/commit/e4c9f02b48bd0ea8f02e6bcc262135cb48c4b1ae))
+
 ## [0.2.0](https://github.com/mehmetakifkucukkaya/diff2test/compare/v0.1.1...v0.2.0) (2026-12-02)
 
 
