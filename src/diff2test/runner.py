@@ -157,7 +157,7 @@ _LANG_TEST_FUNC_RE: dict[str, re.Pattern[str]] = {
 }
 
 _LANG_ASSERTION_RE: dict[str, re.Pattern[str]] = {
-    "dart": re.compile(r"\bexpect\s*\("),
+    "dart": re.compile(r"\b(?:expect(?:Later)?|verify(?:Never|InOrder|NoMoreInteractions)?)\s*\("),
     "typescript": re.compile(r"\b(?:expect\s*\(|assert\.)"),
     "javascript": re.compile(r"\b(?:expect\s*\(|assert\.)"),
     "go": re.compile(r"\bt\.(?:Error|Errorf|Fatal|Fatalf|Fail)\b|\bassert\."),

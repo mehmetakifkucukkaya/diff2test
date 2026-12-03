@@ -459,6 +459,15 @@ def _executable_nonbrace_lines(
     )
 
 
+def _read_lcov_executed_lines(lcov_path: Path, source_rel_path: str) -> set[int] | None:
+    if not lcov_path.is_file():
+        return None
+    lcov_text = lcov_path.read_text(encoding="utf-8", errors="replace")
+    if "SF:" not in lcov_text:
+        return None
+    return parse_lcov_executed_lines(lcov_text, source_rel_path)
+
+
 def _measure_dart_changed_line_coverage(
     repo_root: Path,
     source_rel_path: str,
@@ -481,13 +490,9 @@ def _measure_dart_changed_line_coverage(
             check=False,
             timeout=timeout_sec,
         )
-        lcov_path = cov_dir / "lcov.info"
-        if res.returncode != 0 or not lcov_path.is_file():
+        executed_set = _read_lcov_executed_lines(cov_dir / "lcov.info", source_rel_path)
+        if res.returncode != 0 or executed_set is None:
             return None
-        executed_set = parse_lcov_executed_lines(
-            lcov_path.read_text(encoding="utf-8", errors="replace"),
-            source_rel_path,
-        )
     except (subprocess.TimeoutExpired, OSError):
         return None
     finally:
@@ -582,13 +587,9 @@ def _measure_js_ts_changed_line_coverage(
             check=False,
             timeout=timeout_sec,
         )
-        lcov_path = cov_dir / "lcov.info"
-        if res.returncode != 0 or not lcov_path.is_file():
+        executed_set = _read_lcov_executed_lines(cov_dir / "lcov.info", source_rel_path)
+        if res.returncode != 0 or executed_set is None:
             return None
-        executed_set = parse_lcov_executed_lines(
-            lcov_path.read_text(encoding="utf-8", errors="replace"),
-            source_rel_path,
-        )
     except (subprocess.TimeoutExpired, OSError):
         return None
     finally:

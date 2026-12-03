@@ -371,6 +371,49 @@ def _format_example_tests(example_tests: tuple[tuple[str, str], ...]) -> str:
     return "\n\n".join(blocks)
 
 
+_DART_REL_IMPORT_RE = re.compile(r"""^\s*import\s+['"]([^'"]+\.dart)['"]""")
+
+
+def _collect_dart_test_helpers(
+    repo_root: Path,
+    example_paths: list[Path],
+    limit: int = 2,
+) -> list[tuple[str, str]]:
+    """Collect up to ``limit`` relative Dart test helper files imported by example tests."""
+    resolved_root = repo_root.resolve()
+    seen: set[Path] = set()
+    helpers: list[tuple[str, str]] = []
+    for ex_rel in example_paths:
+        ex_abs = repo_root / ex_rel
+        try:
+            text = ex_abs.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        for line in text.splitlines():
+            match = _DART_REL_IMPORT_RE.match(line)
+            if not match:
+                continue
+            uri = match.group(1).strip()
+            if uri.startswith(("package:", "dart:")):
+                continue
+            candidate = (ex_abs.parent / uri).resolve()
+            try:
+                rel = candidate.relative_to(resolved_root)
+            except ValueError:
+                continue
+            if (
+                candidate in seen
+                or not candidate.is_file()
+                or candidate.name.endswith("_test.dart")
+            ):
+                continue
+            seen.add(candidate)
+            helpers.append((rel.as_posix(), read_truncated(candidate, max_lines=120)))
+            if len(helpers) >= limit:
+                return helpers
+    return helpers
+
+
 def build_context(
     repo_root: Path,
     change: FileChange,
@@ -386,9 +429,12 @@ def build_context(
             active_profile = select_profile(cfg.framework, repo_root=repo_root)
 
     example_paths = find_example_tests(repo_root, change, limit=2, profile=active_profile)
-    example_tests = tuple(
+    example_list = [
         (rel.as_posix(), read_truncated(repo_root / rel, max_lines=200)) for rel in example_paths
-    )
+    ]
+    if change.language == "dart" or active_profile.language == "dart":
+        example_list.extend(_collect_dart_test_helpers(repo_root, example_paths))
+    example_tests = tuple(example_list)
     target_path = resolve_test_path(
         repo_root, change, framework=cfg.framework, profile=active_profile
     ).as_posix()

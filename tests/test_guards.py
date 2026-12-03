@@ -12,6 +12,15 @@ def test_check_guards_accepts_valid_python_and_dart() -> None:
     assert check_guards(dart_code, None, "dart", forbidden_patterns=("skip: true",)) == []
     assert count_assertions(dart_code, "dart") == (1, 1)
 
+    dart_verify = (
+        "void main() {\n  test('calls', () {\n"
+        "    verify(() => canvas.clipRect(any())).called(1);\n"
+        "    expectLater(stream, emitsDone);\n"
+        "  });\n}\n"
+    )
+    assert check_guards(dart_verify, None, "dart", forbidden_patterns=("skip: true",)) == []
+    assert count_assertions(dart_verify, "dart") == (1, 2)
+
 
 def test_count_phpunit_and_pest_tests_and_assertions() -> None:
     examples = (

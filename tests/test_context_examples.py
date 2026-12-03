@@ -97,3 +97,21 @@ def test_builtin_php_profile_discovers_php_examples(tmp_path: Path) -> None:
     examples = find_example_tests(tmp_path, change, profile=profile)
 
     assert [path.as_posix() for path in examples] == ["tests/Services/InvoiceTest.php"]
+
+
+def test_build_context_includes_dart_test_helpers(tmp_path: Path) -> None:
+    from diff2test.context_builder import build_context
+    from diff2test.models import Config
+
+    _write(tmp_path / "pubspec.yaml", "name: chart_app\n")
+    _write(tmp_path / "lib" / "src" / "painter.dart", "class Painter {}\n")
+    _write(tmp_path / "test" / "mocks.dart", "class MockCanvas {}\n")
+    _write(
+        tmp_path / "test" / "src" / "painter_test.dart",
+        "import '../mocks.dart';\nvoid main() {}\n",
+    )
+    change = FileChange(path="lib/src/painter.dart", status="M", language="dart")
+    ctx = build_context(tmp_path, change, Config(framework="flutter"))
+    paths = [p for p, _ in ctx.example_tests]
+    assert "test/src/painter_test.dart" in paths
+    assert "test/mocks.dart" in paths
