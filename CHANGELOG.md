@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.5.0](https://github.com/mehmetakifkucukkaya/diff2test/compare/v0.4.0...v0.5.0) (2026-12-03)
+
+
+### Features
+
+* **lang:** add PHP (PHPUnit / Pest) support ([#56](https://github.com/mehmetakifkucukkaya/diff2test/issues/56)) ([db86d99](https://github.com/mehmetakifkucukkaya/diff2test/commit/db86d99ff1062bbe74f63a2cc13403fd5a417561)), closes [#38](https://github.com/mehmetakifkucukkaya/diff2test/issues/38)
+* **quality:** add opt-in --quality-check reporting for CLI and PR comments ([#57](https://github.com/mehmetakifkucukkaya/diff2test/issues/57)) ([6044e38](https://github.com/mehmetakifkucukkaya/diff2test/commit/6044e38fde894b1992716d56f5f0cb7ad690f48c))
+
+
+### Bug Fixes
+
+* **flutter:** inject pubspec package import URI into Dart test context ([#55](https://github.com/mehmetakifkucukkaya/diff2test/issues/55)) ([befcdfa](https://github.com/mehmetakifkucukkaya/diff2test/commit/befcdfa7a0aafc24451c33abd669124531556ee2))
+
+
+### Documentation
+
+* **benchmarks:** record live Python and Flutter results on deepseek-chat ([#54](https://github.com/mehmetakifkucukkaya/diff2test/issues/54)) ([a3a9e5a](https://github.com/mehmetakifkucukkaya/diff2test/commit/a3a9e5ad1955a73819395e74bc8d2484ac266cf2))
+* **php:** document phpunit/pest profiles and exclude vendor/** ([#58](https://github.com/mehmetakifkucukkaya/diff2test/issues/58)) ([da5103b](https://github.com/mehmetakifkucukkaya/diff2test/commit/da5103b4a3552ad9ac3a6d2b3e7bea6fa9a351b0))
+* sync rust-cargo built-in profile and v0.4.0 configuration docs ([#52](https://github.com/mehmetakifkucukkaya/diff2test/issues/52)) ([7364c0a](https://github.com/mehmetakifkucukkaya/diff2test/commit/7364c0ae8e1dd89cb1aac7e442fef08d4bdfa90c))
+
 ## [0.4.0](https://github.com/mehmetakifkucukkaya/diff2test/compare/v0.3.0...v0.4.0) (2026-12-03)
 
 
