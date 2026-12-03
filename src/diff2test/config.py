@@ -43,6 +43,7 @@ DEFAULT_EXCLUDES: tuple[str, ...] = (
     "build/**",
     ".venv/**",
     "node_modules/**",
+    "vendor/**",
     # Existing test files and directories
     "test/**",
     "tests/**",
