@@ -2,13 +2,18 @@
 
 from pathlib import Path
 
-from diff2test.context_builder import build_context
+from diff2test.context_builder import build_context, build_mutation_strengthening_prompt
 from diff2test.git_handler import enrich_with_symbols, filter_changes, get_diff, parse_diff
-from diff2test.llm_client import LLMClient, create_client
-from diff2test.models import Config, FileChange, GenerationResult
-from diff2test.profiles import load_profile, select_profile
-from diff2test.quality import evaluate_test_quality
-from diff2test.runner import generate_with_healing, write_report
+from diff2test.llm_client import LLMClient, create_client, extract_code
+from diff2test.models import Config, FileChange, GenerationResult, TestContext
+from diff2test.profiles import Profile, load_profile, select_profile
+from diff2test.quality import check_quality_thresholds, evaluate_test_quality
+from diff2test.runner import (
+    check_guards,
+    generate_with_healing,
+    run_tests,
+    write_report,
+)
 
 
 def collect_changes(
@@ -22,6 +27,59 @@ def collect_changes(
     parsed = parse_diff(diff_text)
     filtered = filter_changes(parsed, cfg)
     return enrich_with_symbols(repo_root, filtered)
+
+
+def _strengthen_surviving_mutants(
+    repo_root: Path,
+    ctx: TestContext,
+    change: FileChange,
+    result: GenerationResult,
+    llm: LLMClient,
+    cfg: Config,
+    profile: Profile,
+) -> None:
+    if result.mutation is None or result.mutation.survived <= 0 or not result.final_code:
+        return
+
+    original_code = result.final_code
+    test_rel = Path(result.test_path)
+    test_abs = repo_root / test_rel
+    if not test_abs.is_file():
+        return
+
+    try:
+        raw_reply = llm.complete(
+            build_mutation_strengthening_prompt(ctx, original_code, result.mutation)
+        )
+        candidate = extract_code(raw_reply)
+    except Exception:
+        return
+
+    violations = check_guards(
+        candidate,
+        original_code,
+        change.language,
+        forbidden_patterns=profile.forbidden_patterns,
+        min_assertions=profile.min_assertions,
+        required_symbols=change.changed_symbols,
+    )
+    if violations:
+        return
+
+    improved = False
+    try:
+        test_abs.write_text(candidate, encoding="utf-8", newline="\n")
+        exit_code, _ = run_tests(repo_root, test_rel, cfg)
+        if exit_code == 0:
+            new_cov, new_mut = evaluate_test_quality(repo_root, change, test_rel, cfg)
+            if new_mut is not None and new_mut.killed > result.mutation.killed:
+                result.final_code = candidate
+                result.coverage = new_cov
+                result.mutation = new_mut
+                improved = True
+    finally:
+        if not improved:
+            test_abs.write_text(original_code, encoding="utf-8", newline="\n")
 
 
 def run_pipeline(
@@ -78,6 +136,8 @@ def run_pipeline(
             cov, mut = evaluate_test_quality(repo_root, change, Path(result.test_path), cfg)
             result.coverage = cov
             result.mutation = mut
+            _strengthen_surviving_mutants(repo_root, ctx, change, result, llm, cfg, profile)
+            result.quality_warnings = check_quality_thresholds(result, cfg)
         results.append(result)
 
     write_report(repo_root, results, report_path=report_path)

@@ -5,7 +5,14 @@ from pathlib import Path, PurePosixPath
 
 import yaml
 
-from diff2test.models import Attempt, Config, FileChange, Message, TestContext
+from diff2test.models import (
+    Attempt,
+    Config,
+    FileChange,
+    Message,
+    MutationResult,
+    TestContext,
+)
 from diff2test.profiles import Profile, load_profile, select_profile
 from diff2test.prompts import load_prompt
 
@@ -453,3 +460,26 @@ def build_fix_prompt(
         source_code=ctx.source_code,
     )
     return [system_msg, Message(role="user", content=user_content.strip())]
+
+
+def build_mutation_strengthening_prompt(
+    ctx: TestContext,
+    current_code: str,
+    mutation: MutationResult,
+) -> list[Message]:
+    """Build a prompt asking the LLM to add assertions catching surviving mutants."""
+    system_msg = Message(role="system", content=load_prompt("system").strip())
+    survived = [m for m in mutation.outcomes if not m.killed]
+    mutant_lines = "\n".join(f"- line {m.line}: {m.description}" for m in survived[:10])
+    lang = ctx.source_file.language or "text"
+    user_content = (
+        f"The existing test file `{ctx.target_test_path}` for `{ctx.source_file.path}` passes, "
+        "but targeted mutation testing found surviving mutants on the changed lines:\n\n"
+        f"{mutant_lines}\n\n"
+        "Strengthen the test suite by adding focused assertions or test cases that fail if "
+        "any of those mutations are introduced. Keep all existing passing tests and assertions "
+        "intact (do not weaken or delete any assertion).\n\n"
+        f"### Source (`{ctx.source_file.path}`)\n```{lang}\n{ctx.source_code}\n```\n\n"
+        f"### Current Passing Test (`{ctx.target_test_path}`)\n```{lang}\n{current_code}\n```"
+    )
+    return [system_msg, Message(role="user", content=user_content)]

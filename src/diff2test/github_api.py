@@ -294,6 +294,24 @@ def render_pr_comment(results: list[GenerationResult]) -> str:
             )
             lines.append(f"- `{res.source_path}`: {detail}")
 
+    warnings = [
+        (res.source_path, warn) for res in results for warn in getattr(res, "quality_warnings", ())
+    ]
+    if warnings:
+        lines.append("")
+        lines.append("### Quality Gate Warnings")
+        for src_path, warn in warnings:
+            lines.append(f"- `{src_path}`: {warn}")
+
+    lines.extend(
+        [
+            "",
+            "---",
+            "Was this generated test helpful? "
+            "[Share feedback](https://github.com/mehmetakifkucukkaya/diff2test/issues/new/choose)",
+        ]
+    )
+
     return "\n".join(lines) + "\n"
 
 

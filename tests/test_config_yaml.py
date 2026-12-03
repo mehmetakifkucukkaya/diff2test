@@ -105,3 +105,22 @@ def test_load_yaml_quality_check_bool_validation(tmp_path: Path) -> None:
     (tmp_path / ".diff2test.yml").write_text("quality_check: 'yes'\n", encoding="utf-8")
     with pytest.raises(ConfigError, match="must be a boolean"):
         load_yaml_config(tmp_path)
+
+
+def test_load_yaml_quality_threshold_validation(tmp_path: Path) -> None:
+    (tmp_path / ".diff2test.yml").write_text(
+        "min_changed_line_coverage: 80\nmin_mutation_score: 70\n",
+        encoding="utf-8",
+    )
+    loaded = load_yaml_config(tmp_path)
+    assert loaded["min_changed_line_coverage"] == 80
+    assert loaded["min_mutation_score"] == 70
+
+    for bad_yaml in (
+        "min_changed_line_coverage: -1\n",
+        "min_mutation_score: 101\n",
+        "min_mutation_score: true\n",
+    ):
+        (tmp_path / ".diff2test.yml").write_text(bad_yaml, encoding="utf-8")
+        with pytest.raises(ConfigError):
+            load_yaml_config(tmp_path)

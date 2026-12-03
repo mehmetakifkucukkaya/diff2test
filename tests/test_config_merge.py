@@ -60,6 +60,8 @@ def test_load_env_config_ignores_empty_strings() -> None:
         {"DIFF2TEST_MAX_RETRIES": "0"},
         {"DIFF2TEST_OUTPUT_MODE": "push"},
         {"DIFF2TEST_QUALITY_CHECK": "maybe"},
+        {"DIFF2TEST_MIN_CHANGED_LINE_COVERAGE": "150"},
+        {"DIFF2TEST_MIN_MUTATION_SCORE": "abc"},
     ],
 )
 def test_load_env_config_invalid_values_raise_config_error(env: dict[str, str]) -> None:
@@ -70,3 +72,8 @@ def test_load_env_config_invalid_values_raise_config_error(env: dict[str, str]) 
 def test_load_env_config_parses_quality_check_bool() -> None:
     assert load_env_config({"DIFF2TEST_QUALITY_CHECK": "true"})["quality_check"] is True
     assert load_env_config({"DIFF2TEST_QUALITY_CHECK": "0"})["quality_check"] is False
+    loaded = load_env_config(
+        {"DIFF2TEST_MIN_CHANGED_LINE_COVERAGE": "85", "DIFF2TEST_MIN_MUTATION_SCORE": "75"}
+    )
+    assert loaded["min_changed_line_coverage"] == 85
+    assert loaded["min_mutation_score"] == 75

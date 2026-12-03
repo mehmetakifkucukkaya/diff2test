@@ -222,3 +222,99 @@ def test_parse_go_coverprofile_executed_lines() -> None:
         "github.com\\acme\\app\\pkg\\other.go:5.1,6.2 1 3\n"
     )
     assert parse_go_coverprofile_executed_lines(profile, "pkg/math.go") == {10, 11, 12}
+
+
+def test_check_quality_thresholds_and_surviving_mutant_strengthening(tmp_path: Path) -> None:
+    from diff2test.models import (
+        CoverageResult,
+        FileChange,
+        GenerationResult,
+        Hunk,
+        MutationResult,
+    )
+    from diff2test.pipeline import _strengthen_surviving_mutants
+    from diff2test.profiles import select_profile
+    from diff2test.quality import check_quality_thresholds
+
+    class _StubLLM:
+        def __init__(self, reply: str) -> None:
+            self._reply = reply
+
+        def complete(self, messages) -> str:
+            return self._reply
+
+    cfg = Config(
+        framework="pytest",
+        test_command=f'"{Path(sys.executable).as_posix()}" -m pytest {{test_path}} -q',
+        quality_check=True,
+        min_changed_line_coverage=90,
+        min_mutation_score=80,
+    )
+    res_low = GenerationResult(
+        source_path="src/a.py",
+        test_path="tests/test_a.py",
+        success=True,
+        coverage=CoverageResult(changed_lines=(2, 3), executed_lines=(2,)),
+        mutation=MutationResult(total=2, killed=1, survived=1),
+    )
+    warnings = check_quality_thresholds(res_low, cfg)
+    assert len(warnings) == 2
+    assert "50.0%" in warnings[0]
+    assert "50.0%" in warnings[1]
+
+    # Strengthening pass: surviving mutant -> improved test accepted, failed candidate rolled back
+    src = tmp_path / "src" / "op.py"
+    src.parent.mkdir(parents=True)
+    src.write_text("def add(a: int, b: int) -> int:\n    return a + b\n", encoding="utf-8")
+    test_rel = Path("tests/test_op.py")
+    test_abs = tmp_path / test_rel
+    test_abs.parent.mkdir(parents=True)
+    weak_code = "from src.op import add\n\ndef test_add():\n    assert isinstance(add(1, 2), int)\n"
+    test_abs.write_text(weak_code, encoding="utf-8")
+
+    change = FileChange(
+        path="src/op.py",
+        status="M",
+        hunks=(Hunk(1, 1, 1, 2, added_lines=((2, "    return a + b"),)),),
+        language="python",
+    )
+    from diff2test.context_builder import build_context
+
+    ctx = build_context(tmp_path, change, cfg)
+    profile = select_profile("pytest", repo_root=tmp_path)
+
+    # First check rollback when LLM returns a failing test
+    res_fail = GenerationResult(
+        source_path="src/op.py",
+        test_path=test_rel.as_posix(),
+        success=True,
+        final_code=weak_code,
+        mutation=MutationResult(total=1, killed=0, survived=1),
+    )
+    _strengthen_surviving_mutants(
+        tmp_path,
+        ctx,
+        change,
+        res_fail,
+        _StubLLM(
+            "```python\nfrom src.op import add\n\ndef test_add():\n    assert add(1, 2) == 999\n```"
+        ),
+        cfg,
+        profile,
+    )
+    assert res_fail.final_code == weak_code
+    assert test_abs.read_text(encoding="utf-8") == weak_code
+
+    # Now verify improvement is kept when LLM strengthens assertion and kills the mutant
+    strong_code = "from src.op import add\n\ndef test_add():\n    assert add(1, 2) == 3\n"
+    _strengthen_surviving_mutants(
+        tmp_path,
+        ctx,
+        change,
+        res_fail,
+        _StubLLM(f"```python\n{strong_code}```"),
+        cfg,
+        profile,
+    )
+    assert res_fail.final_code == strong_code.strip()
+    assert res_fail.mutation is not None and res_fail.mutation.killed == 1

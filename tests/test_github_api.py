@@ -230,6 +230,25 @@ def test_render_pr_comment_includes_quality_columns_when_present() -> None:
     assert "| Source | Test | Status | Attempts | Changed-Line Cov | Mutation Score |" in body
     assert "| `src/app.py` | `tests/test_app.py` | PASS | 0 | 100.0% | 75.0% (3/4) |" in body
     assert "| `src/other.py` | `tests/test_other.py` | FAIL | 0 | — | — |" in body
+    assert "Share feedback" in body
+
+
+def test_render_pr_comment_includes_quality_gate_warnings() -> None:
+    from diff2test.github_api import render_pr_comment
+    from diff2test.models import GenerationResult
+
+    body = render_pr_comment(
+        [
+            GenerationResult(
+                source_path="src/app.py",
+                test_path="tests/test_app.py",
+                success=True,
+                quality_warnings=["Mutation score 50.0% is below threshold 80%."],
+            )
+        ]
+    )
+    assert "### Quality Gate Warnings" in body
+    assert "Mutation score 50.0% is below threshold 80%." in body
 
 
 def test_github_rest_client_detects_429_and_403_header_rate_limit() -> None:

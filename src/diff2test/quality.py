@@ -12,7 +12,14 @@ import sys
 import tempfile
 from pathlib import Path
 
-from diff2test.models import Config, CoverageResult, FileChange, MutantOutcome, MutationResult
+from diff2test.models import (
+    Config,
+    CoverageResult,
+    FileChange,
+    GenerationResult,
+    MutantOutcome,
+    MutationResult,
+)
 from diff2test.runner import run_tests
 
 logger = logging.getLogger(__name__)
@@ -663,3 +670,22 @@ def evaluate_test_quality(
         return None, None
 
     return coverage, mutation
+
+
+def check_quality_thresholds(result: GenerationResult, cfg: Config) -> list[str]:
+    """Return warning messages when ``result`` falls below configured quality thresholds."""
+    warnings: list[str] = []
+    if cfg.min_changed_line_coverage is not None and result.coverage is not None:
+        cov_pct = round(result.coverage.coverage_ratio * 100, 1)
+        if cov_pct < cfg.min_changed_line_coverage:
+            warnings.append(
+                f"Changed-line coverage {cov_pct}% is below threshold "
+                f"{cfg.min_changed_line_coverage}%."
+            )
+    if cfg.min_mutation_score is not None and result.mutation is not None:
+        mut_pct = round(result.mutation.mutation_score * 100, 1)
+        if mut_pct < cfg.min_mutation_score:
+            warnings.append(
+                f"Mutation score {mut_pct}% is below threshold {cfg.min_mutation_score}%."
+            )
+    return warnings

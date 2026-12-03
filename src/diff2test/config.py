@@ -63,6 +63,7 @@ DEFAULT_EXCLUDES: tuple[str, ...] = (
     "*.cfg",
 )
 _POSITIVE_INT_FIELDS = frozenset({"max_files", "max_diff_lines", "max_retries", "test_timeout_sec"})
+_PERCENT_INT_FIELDS = frozenset({"min_changed_line_coverage", "min_mutation_score"})
 _BOOL_FIELDS = frozenset({"quality_check"})
 _STRING_FIELDS = frozenset(
     {
@@ -208,6 +209,14 @@ def _validate_positive_int(key: str, value: Any) -> int:
     return value
 
 
+def _validate_percent_int(key: str, value: Any) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ConfigError(f"Config '{key}' must be an integer, got {type(value).__name__}.")
+    if value < 0 or value > 100:
+        raise ConfigError(f"Config '{key}' must be between 0 and 100, got {value}.")
+    return value
+
+
 def _validate_config_values(raw: dict[str, Any], *, source: str) -> dict[str, Any]:
     """Validate and normalize raw configuration values, warning on unknown keys."""
     validated: dict[str, Any] = {}
@@ -219,6 +228,8 @@ def _validate_config_values(raw: dict[str, Any], *, source: str) -> dict[str, An
             continue
         if key in _POSITIVE_INT_FIELDS:
             validated[key] = _validate_positive_int(key, value)
+        elif key in _PERCENT_INT_FIELDS:
+            validated[key] = _validate_percent_int(key, value)
         elif key in _BOOL_FIELDS:
             if not isinstance(value, bool):
                 raise ConfigError(
@@ -284,6 +295,8 @@ _ENV_MAP: tuple[tuple[str, str], ...] = (
     ("DIFF2TEST_EXTRA_INSTRUCTIONS", "extra_instructions"),
     ("DIFF2TEST_OUTPUT_MODE", "output_mode"),
     ("DIFF2TEST_QUALITY_CHECK", "quality_check"),
+    ("DIFF2TEST_MIN_CHANGED_LINE_COVERAGE", "min_changed_line_coverage"),
+    ("DIFF2TEST_MIN_MUTATION_SCORE", "min_mutation_score"),
 )
 
 
@@ -295,7 +308,7 @@ def load_env_config(environ: Mapping[str, str] | None = None) -> dict[str, Any]:
         value = env.get(env_key)
         if value is None or value == "":
             continue
-        if field_name in _POSITIVE_INT_FIELDS:
+        if field_name in _POSITIVE_INT_FIELDS or field_name in _PERCENT_INT_FIELDS:
             try:
                 raw[field_name] = int(value)
             except ValueError as exc:

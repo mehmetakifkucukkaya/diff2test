@@ -32,6 +32,8 @@ class Config:
     extra_instructions: str = ""
     output_mode: str = "local"
     quality_check: bool = False
+    min_changed_line_coverage: int | None = None
+    min_mutation_score: int | None = None
 
 
 @dataclass(frozen=True)
@@ -92,6 +94,7 @@ class GenerationResult:
     final_code: str | None = None
     coverage: "CoverageResult | None" = None
     mutation: "MutationResult | None" = None
+    quality_warnings: list[str] = field(default_factory=list)
 
 
 @dataclass(frozen=True)

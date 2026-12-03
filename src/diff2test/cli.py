@@ -77,6 +77,8 @@ def _print_summary(results: list, *, json_output: bool) -> None:
             mut_pct = round(res.mutation.mutation_score * 100, 1)
             parts.append(f"mut: {res.mutation.killed}/{res.mutation.total} ({mut_pct}%)")
         typer.echo(f"[{status}] {res.source_path} -> {res.test_path} ({', '.join(parts)})")
+        for warn in res.quality_warnings:
+            typer.echo(f"  Warning: {warn}")
 
     typer.echo(format_summary_line(results))
 

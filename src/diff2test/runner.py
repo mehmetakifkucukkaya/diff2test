@@ -546,6 +546,8 @@ def _serialize_result(result: GenerationResult) -> dict[str, Any]:
             "survived": result.mutation.survived,
             "mutation_score_pct": round(result.mutation.mutation_score * 100, 1),
         }
+    if result.quality_warnings:
+        item["quality_warnings"] = list(result.quality_warnings)
     return item
 
 
