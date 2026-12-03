@@ -47,6 +47,10 @@ inputs:
     description: "Whether to fail the workflow step when test generation fails."
     required: false
     default: "false"
+  quality-check:
+    description: "Measure changed-line coverage and targeted mutation score for passing tests."
+    required: false
+    default: "false"
   version:
     description: "Optional diff-to-test PyPI version to install instead of the action source."
     required: false
@@ -117,6 +121,7 @@ runs:
         INPUT_MAX_FILES: ${{ inputs.max-files }}
         INPUT_MAX_RETRIES: ${{ inputs.max-retries }}
         INPUT_FAIL_ON_ERROR: ${{ inputs.fail-on-error }}
+        INPUT_QUALITY_CHECK: ${{ inputs.quality-check }}
       run: |
         VENV_DIR="${RUNNER_TEMP:-/tmp}/diff2test-venv"
         if [ -d "$VENV_DIR/Scripts" ]; then
@@ -146,5 +151,8 @@ runs:
         fi
         if [ "$INPUT_FAIL_ON_ERROR" = "true" ]; then
           args+=(--fail-on-error)
+        fi
+        if [ "$INPUT_QUALITY_CHECK" = "true" ]; then
+          args+=(--quality-check)
         fi
         "$DIFF2TEST_BIN" "${args[@]}"

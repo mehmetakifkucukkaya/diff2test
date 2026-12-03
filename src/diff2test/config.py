@@ -62,6 +62,7 @@ DEFAULT_EXCLUDES: tuple[str, ...] = (
     "*.cfg",
 )
 _POSITIVE_INT_FIELDS = frozenset({"max_files", "max_diff_lines", "max_retries", "test_timeout_sec"})
+_BOOL_FIELDS = frozenset({"quality_check"})
 _STRING_FIELDS = frozenset(
     {
         "test_command",
@@ -187,6 +188,12 @@ def _validate_config_values(raw: dict[str, Any], *, source: str) -> dict[str, An
             continue
         if key in _POSITIVE_INT_FIELDS:
             validated[key] = _validate_positive_int(key, value)
+        elif key in _BOOL_FIELDS:
+            if not isinstance(value, bool):
+                raise ConfigError(
+                    f"Config '{key}' in {source} must be a boolean, got {type(value).__name__}."
+                )
+            validated[key] = value
         elif key == "exclude":
             if not isinstance(value, (list, tuple)) or not all(
                 isinstance(item, str) for item in value
@@ -245,6 +252,7 @@ _ENV_MAP: tuple[tuple[str, str], ...] = (
     ("DIFF2TEST_EXCLUDE", "exclude"),
     ("DIFF2TEST_EXTRA_INSTRUCTIONS", "extra_instructions"),
     ("DIFF2TEST_OUTPUT_MODE", "output_mode"),
+    ("DIFF2TEST_QUALITY_CHECK", "quality_check"),
 )
 
 
@@ -263,6 +271,16 @@ def load_env_config(environ: Mapping[str, str] | None = None) -> dict[str, Any]:
                 raise ConfigError(
                     f"Environment variable {env_key} must be an integer, got {value!r}."
                 ) from exc
+        elif field_name in _BOOL_FIELDS:
+            lowered = value.strip().lower()
+            if lowered in {"true", "1", "yes", "on"}:
+                raw[field_name] = True
+            elif lowered in {"false", "0", "no", "off"}:
+                raw[field_name] = False
+            else:
+                raise ConfigError(
+                    f"Environment variable {env_key} must be a boolean, got {value!r}."
+                )
         elif field_name == "exclude":
             raw[field_name] = [part.strip() for part in value.split(",") if part.strip()]
         else:

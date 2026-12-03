@@ -130,3 +130,37 @@ def test_run_mutation_testing_kills_with_strong_test_and_survives_with_weak_test
     )
     assert res_weak.survived == res_weak.total
     assert res_weak.mutation_score == 0.0
+
+
+def test_evaluate_test_quality_returns_coverage_and_mutation(tmp_path: Path) -> None:
+    from diff2test.models import FileChange, Hunk
+    from diff2test.quality import evaluate_test_quality
+
+    src = tmp_path / "src" / "calc.py"
+    src.parent.mkdir(parents=True)
+    src.write_text("def sub(a: int, b: int) -> int:\n    return a - b\n", encoding="utf-8")
+
+    tests_dir = tmp_path / "tests"
+    tests_dir.mkdir()
+    (tests_dir / "test_calc.py").write_text(
+        "from src.calc import sub\n\ndef test_sub():\n    assert sub(5, 2) == 3\n",
+        encoding="utf-8",
+    )
+
+    change = FileChange(
+        path="src/calc.py",
+        status="M",
+        hunks=(Hunk(1, 1, 1, 2, added_lines=((2, "    return a - b"),)),),
+        language="python",
+    )
+    cfg = Config(
+        framework="pytest",
+        test_command=f'"{Path(sys.executable).as_posix()}" -m pytest {{test_path}} -q',
+        quality_check=True,
+    )
+    cov, mut = evaluate_test_quality(tmp_path, change, Path("tests/test_calc.py"), cfg)
+    assert cov is not None
+    assert cov.coverage_ratio == 1.0
+    assert mut is not None
+    assert mut.total == 1
+    assert mut.killed == 1

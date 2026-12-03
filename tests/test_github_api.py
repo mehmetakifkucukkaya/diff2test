@@ -202,6 +202,34 @@ def test_render_pr_comment_empty_and_language_fence() -> None:
         ]
     )
     assert "```python\ndef test_ok():" in py_comment
+    assert "| Source | Test | Status | Attempts |" in py_comment
+    assert "Changed-Line Cov" not in py_comment
+
+
+def test_render_pr_comment_includes_quality_columns_when_present() -> None:
+    from diff2test.github_api import render_pr_comment
+    from diff2test.models import CoverageResult, GenerationResult, MutationResult
+
+    body = render_pr_comment(
+        [
+            GenerationResult(
+                source_path="src/app.py",
+                test_path="tests/test_app.py",
+                success=True,
+                final_code="def test_ok():\n    assert 1 == 1\n",
+                coverage=CoverageResult(changed_lines=(2, 3), executed_lines=(2, 3)),
+                mutation=MutationResult(total=4, killed=3, survived=1),
+            ),
+            GenerationResult(
+                source_path="src/other.py",
+                test_path="tests/test_other.py",
+                success=False,
+            ),
+        ]
+    )
+    assert "| Source | Test | Status | Attempts | Changed-Line Cov | Mutation Score |" in body
+    assert "| `src/app.py` | `tests/test_app.py` | PASS | 0 | 100.0% | 75.0% (3/4) |" in body
+    assert "| `src/other.py` | `tests/test_other.py` | FAIL | 0 | — | — |" in body
 
 
 def test_github_rest_client_detects_429_and_403_header_rate_limit() -> None:

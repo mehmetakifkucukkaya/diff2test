@@ -59,8 +59,14 @@ def test_load_env_config_ignores_empty_strings() -> None:
         {"DIFF2TEST_MAX_FILES": "abc"},
         {"DIFF2TEST_MAX_RETRIES": "0"},
         {"DIFF2TEST_OUTPUT_MODE": "push"},
+        {"DIFF2TEST_QUALITY_CHECK": "maybe"},
     ],
 )
 def test_load_env_config_invalid_values_raise_config_error(env: dict[str, str]) -> None:
     with pytest.raises(ConfigError):
         load_env_config(env)
+
+
+def test_load_env_config_parses_quality_check_bool() -> None:
+    assert load_env_config({"DIFF2TEST_QUALITY_CHECK": "true"})["quality_check"] is True
+    assert load_env_config({"DIFF2TEST_QUALITY_CHECK": "0"})["quality_check"] is False

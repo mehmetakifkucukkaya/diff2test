@@ -31,6 +31,7 @@ class Config:
     exclude: tuple[str, ...] = ()
     extra_instructions: str = ""
     output_mode: str = "local"
+    quality_check: bool = False
 
 
 @dataclass(frozen=True)
@@ -89,6 +90,8 @@ class GenerationResult:
     success: bool
     attempts: list[Attempt] = field(default_factory=list)
     final_code: str | None = None
+    coverage: "CoverageResult | None" = None
+    mutation: "MutationResult | None" = None
 
 
 @dataclass(frozen=True)

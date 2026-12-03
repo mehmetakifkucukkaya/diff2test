@@ -70,7 +70,13 @@ def _print_summary(results: list, *, json_output: bool) -> None:
     for res in results:
         status = "PASS" if res.success else "FAIL"
         tries = len(res.attempts)
-        typer.echo(f"[{status}] {res.source_path} -> {res.test_path} (attempts: {tries})")
+        parts = [f"attempts: {tries}"]
+        if res.coverage is not None:
+            parts.append(f"cov: {round(res.coverage.coverage_ratio * 100, 1)}%")
+        if res.mutation is not None:
+            mut_pct = round(res.mutation.mutation_score * 100, 1)
+            parts.append(f"mut: {res.mutation.killed}/{res.mutation.total} ({mut_pct}%)")
+        typer.echo(f"[{status}] {res.source_path} -> {res.test_path} ({', '.join(parts)})")
 
     typer.echo(format_summary_line(results))
 
@@ -88,6 +94,11 @@ def generate(
     dry_run: bool = typer.Option(False, "--dry-run", help="Plan without calling LLM."),
     keep_failed: bool = typer.Option(False, "--keep-failed", help="Keep failed test files."),
     full_suite: bool = typer.Option(False, "--full-suite", help="Run full test suite check."),
+    quality_check: bool = typer.Option(
+        False,
+        "--quality-check",
+        help="Measure changed-line coverage and targeted mutation score for passing tests.",
+    ),
     verbose: bool = typer.Option(False, "--verbose", "-v", help="Enable debug logging."),
     json_output: bool = typer.Option(False, "--json", help="Emit JSON output."),
     repo: Annotated[
@@ -107,6 +118,7 @@ def generate(
             "max_retries": max_retries,
             "test_command": test_command,
             "profile": profile,
+            "quality_check": True if quality_check else None,
         }
         cfg = load_config(repo_root, overrides=overrides)
         results = run_pipeline(
@@ -282,6 +294,11 @@ def ci(
         help="Path for JSON report output.",
     ),
     dry_run: bool = typer.Option(False, "--dry-run", help="Plan without calling LLM."),
+    quality_check: bool = typer.Option(
+        False,
+        "--quality-check",
+        help="Measure changed-line coverage and targeted mutation score for passing tests.",
+    ),
     verbose: bool = typer.Option(False, "--verbose", "-v", help="Enable debug logging."),
     repo: Annotated[
         Path | None, typer.Option("--repo", help="Path inside target git repository.")
@@ -328,6 +345,7 @@ def ci(
         "max_retries": max_retries,
         "test_command": test_command,
         "profile": profile,
+        "quality_check": True if quality_check else None,
     }
 
     try:

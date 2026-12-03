@@ -95,3 +95,13 @@ def test_load_yaml_config_parses_fallback_fields(tmp_path: Path) -> None:
     loaded = load_yaml_config(tmp_path)
     assert loaded["fallback_provider"] == "groq"
     assert loaded["fallback_model"] == "llama-3.3-70b-versatile"
+
+
+def test_load_yaml_quality_check_bool_validation(tmp_path: Path) -> None:
+    (tmp_path / ".diff2test.yml").write_text("quality_check: true\n", encoding="utf-8")
+    loaded = load_yaml_config(tmp_path)
+    assert loaded["quality_check"] is True
+
+    (tmp_path / ".diff2test.yml").write_text("quality_check: 'yes'\n", encoding="utf-8")
+    with pytest.raises(ConfigError, match="must be a boolean"):
+        load_yaml_config(tmp_path)

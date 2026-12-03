@@ -156,3 +156,37 @@ def test_cli_detect_respects_explicit_generic_profile_in_yaml(tmp_path: Path) ->
     payload = json.loads(res.output)
     assert payload["framework"] == "pytest"
     assert payload["profile"] == "generic"
+
+
+def test_cli_generate_quality_check_includes_coverage_and_mutation_json(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    repo = _make_git_repo(tmp_path)
+    good_fake = FakeLLMClient(
+        ["```python\nfrom src.calc import sub\n\ndef test_sub():\n    assert sub(5, 2) == 3\n```"]
+    )
+    monkeypatch.setattr("diff2test.pipeline.create_client", lambda _cfg: good_fake)
+    cmd = f'"{Path(sys.executable).as_posix()}" -m pytest {{test_path}} -q'
+
+    res = runner.invoke(
+        app,
+        [
+            "generate",
+            "--repo",
+            str(repo),
+            "--base",
+            "main",
+            "--test-command",
+            cmd,
+            "--quality-check",
+            "--json",
+        ],
+    )
+    assert res.exit_code == 0, res.output
+    payload = json.loads(res.output)
+    item = payload["results"][0]
+    assert item["success"] is True
+    assert item["coverage"]["coverage_pct"] == 100.0
+    assert item["mutation"]["killed"] >= 1
+    assert item["mutation"]["mutation_score_pct"] == 100.0

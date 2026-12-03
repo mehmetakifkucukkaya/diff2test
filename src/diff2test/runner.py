@@ -508,6 +508,38 @@ def generate_with_healing(
     )
 
 
+def _serialize_result(result: GenerationResult) -> dict[str, Any]:
+    item: dict[str, Any] = {
+        "source_path": result.source_path,
+        "test_path": result.test_path,
+        "success": result.success,
+        "final_code": result.final_code,
+        "attempts": [
+            {
+                "number": a.number,
+                "exit_code": a.exit_code,
+                "output": a.output,
+                "guard_violations": list(a.guard_violations),
+            }
+            for a in result.attempts
+        ],
+    }
+    if result.coverage is not None:
+        item["coverage"] = {
+            "changed_lines": list(result.coverage.changed_lines),
+            "executed_lines": list(result.coverage.executed_lines),
+            "coverage_pct": round(result.coverage.coverage_ratio * 100, 1),
+        }
+    if result.mutation is not None:
+        item["mutation"] = {
+            "total": result.mutation.total,
+            "killed": result.mutation.killed,
+            "survived": result.mutation.survived,
+            "mutation_score_pct": round(result.mutation.mutation_score * 100, 1),
+        }
+    return item
+
+
 def serialize_results(results: list[GenerationResult]) -> dict[str, Any]:
     """Convert ``GenerationResult`` objects into a JSON-serializable summary dictionary."""
     generated_count = sum(1 for r in results if r.success)
@@ -516,24 +548,7 @@ def serialize_results(results: list[GenerationResult]) -> dict[str, Any]:
         "total": len(results),
         "generated_count": generated_count,
         "failed_count": failed_count,
-        "results": [
-            {
-                "source_path": r.source_path,
-                "test_path": r.test_path,
-                "success": r.success,
-                "final_code": r.final_code,
-                "attempts": [
-                    {
-                        "number": a.number,
-                        "exit_code": a.exit_code,
-                        "output": a.output,
-                        "guard_violations": list(a.guard_violations),
-                    }
-                    for a in r.attempts
-                ],
-            }
-            for r in results
-        ],
+        "results": [_serialize_result(r) for r in results],
     }
 
 

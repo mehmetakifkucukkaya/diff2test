@@ -3,6 +3,7 @@
 import ast
 import copy
 import json
+import logging
 import re
 import shutil
 import subprocess
@@ -10,8 +11,10 @@ import sys
 import tempfile
 from pathlib import Path
 
-from diff2test.models import Config, CoverageResult, MutantOutcome, MutationResult
+from diff2test.models import Config, CoverageResult, FileChange, MutantOutcome, MutationResult
 from diff2test.runner import run_tests
+
+logger = logging.getLogger(__name__)
 
 _COMPARE_SWAPS: dict[type[ast.cmpop], type[ast.cmpop]] = {
     ast.Eq: ast.NotEq,
@@ -333,3 +336,106 @@ def run_mutation_testing(
         survived=total - killed,
         outcomes=tuple(outcomes),
     )
+
+
+def _measure_dart_changed_line_coverage(
+    repo_root: Path,
+    source_rel_path: str,
+    test_rel_path: Path,
+    changed_lines: set[int],
+    *,
+    timeout_sec: int = 180,
+) -> CoverageResult | None:
+    flutter_exe = shutil.which("flutter") or "flutter"
+    cov_dir = repo_root / "coverage"
+    had_cov_dir = cov_dir.exists()
+    try:
+        res = subprocess.run(
+            [flutter_exe, "test", "--coverage", test_rel_path.as_posix()],
+            cwd=repo_root,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+            timeout=timeout_sec,
+        )
+        lcov_path = cov_dir / "lcov.info"
+        if res.returncode != 0 or not lcov_path.is_file():
+            return None
+        executed_set = parse_lcov_executed_lines(
+            lcov_path.read_text(encoding="utf-8", errors="replace"),
+            source_rel_path,
+        )
+    except (subprocess.TimeoutExpired, OSError):
+        return None
+    finally:
+        if not had_cov_dir and cov_dir.exists():
+            shutil.rmtree(cov_dir, ignore_errors=True)
+
+    src_lines = (
+        (repo_root / source_rel_path).read_text(encoding="utf-8", errors="replace").splitlines()
+    )
+    exec_changed = tuple(
+        sorted(
+            ln
+            for ln in changed_lines
+            if 1 <= ln <= len(src_lines)
+            and src_lines[ln - 1].strip()
+            and not src_lines[ln - 1].strip().startswith(("}", "{", "//"))
+        )
+    )
+    executed = tuple(ln for ln in exec_changed if ln in executed_set)
+    return CoverageResult(changed_lines=exec_changed, executed_lines=executed)
+
+
+def evaluate_test_quality(
+    repo_root: Path,
+    change: FileChange,
+    test_rel_path: Path,
+    cfg: Config,
+    *,
+    max_mutants: int = 5,
+) -> tuple[CoverageResult | None, MutationResult | None]:
+    """Measure changed-line coverage and targeted mutation score for a passing test."""
+    changed_lines = {line_no for hunk in change.hunks for line_no, _ in hunk.added_lines}
+    if not changed_lines:
+        return None, None
+
+    coverage: CoverageResult | None = None
+    mutation: MutationResult | None = None
+    try:
+        if change.language == "python":
+            coverage = measure_python_changed_line_coverage(
+                repo_root,
+                change.path,
+                test_rel_path,
+                changed_lines,
+                timeout_sec=cfg.test_timeout_sec,
+            )
+        elif change.language == "dart":
+            coverage = _measure_dart_changed_line_coverage(
+                repo_root,
+                change.path,
+                test_rel_path,
+                changed_lines,
+                timeout_sec=cfg.test_timeout_sec,
+            )
+
+        if change.language in {"python", "dart"}:
+            mut = run_mutation_testing(
+                repo_root,
+                change.path,
+                test_rel_path,
+                changed_lines,
+                cfg,
+                language=change.language,
+                max_mutants=max_mutants,
+            )
+            if mut.total > 0:
+                mutation = mut
+    except Exception as exc:
+        logger.warning("Quality evaluation skipped for %s: %s", change.path, exc)
+        return None, None
+
+    return coverage, mutation

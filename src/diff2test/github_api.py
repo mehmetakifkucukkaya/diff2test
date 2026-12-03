@@ -219,18 +219,48 @@ def render_pr_comment(results: list[GenerationResult]) -> str:
             "No eligible changed source files found in diff.\n"
         )
 
+    has_quality = any(r.coverage is not None or r.mutation is not None for r in results)
     lines = [
         COMMENT_MARKER,
         "## diff2test Report",
         "",
-        "| Source | Test | Status | Attempts |",
-        "|---|---|---|---|",
     ]
+    if has_quality:
+        lines.extend(
+            [
+                "| Source | Test | Status | Attempts | Changed-Line Cov | Mutation Score |",
+                "|---|---|---|---|---|---|",
+            ]
+        )
+    else:
+        lines.extend(
+            [
+                "| Source | Test | Status | Attempts |",
+                "|---|---|---|---|",
+            ]
+        )
     for res in results:
         status = "PASS" if res.success else "FAIL"
-        lines.append(
-            f"| `{res.source_path}` | `{res.test_path}` | {status} | {len(res.attempts)} |"
-        )
+        if has_quality:
+            cov_cell = (
+                f"{round(res.coverage.coverage_ratio * 100, 1)}%"
+                if res.coverage is not None
+                else "—"
+            )
+            mut_cell = (
+                f"{round(res.mutation.mutation_score * 100, 1)}% "
+                f"({res.mutation.killed}/{res.mutation.total})"
+                if res.mutation is not None
+                else "—"
+            )
+            lines.append(
+                f"| `{res.source_path}` | `{res.test_path}` | {status} | {len(res.attempts)} "
+                f"| {cov_cell} | {mut_cell} |"
+            )
+        else:
+            lines.append(
+                f"| `{res.source_path}` | `{res.test_path}` | {status} | {len(res.attempts)} |"
+            )
 
     passed = [r for r in results if r.success and r.final_code]
     if passed:

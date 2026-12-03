@@ -7,6 +7,7 @@ from diff2test.git_handler import enrich_with_symbols, filter_changes, get_diff,
 from diff2test.llm_client import LLMClient, create_client
 from diff2test.models import Config, FileChange, GenerationResult
 from diff2test.profiles import load_profile, select_profile
+from diff2test.quality import evaluate_test_quality
 from diff2test.runner import generate_with_healing, write_report
 
 
@@ -73,6 +74,10 @@ def run_pipeline(
             keep_failed=keep_failed,
             full_suite=full_suite,
         )
+        if cfg.quality_check and result.success:
+            cov, mut = evaluate_test_quality(repo_root, change, Path(result.test_path), cfg)
+            result.coverage = cov
+            result.mutation = mut
         results.append(result)
 
     write_report(repo_root, results, report_path=report_path)
