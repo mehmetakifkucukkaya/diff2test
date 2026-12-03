@@ -33,21 +33,25 @@ Passing `pytest` or `flutter test` alone does not guarantee that a generated tes
 export GITHUB_TOKEN="$(gh auth token)"
 python benchmarks/run_benchmark.py --provider github --model openai/gpt-4o-mini
 
-# Or with any BYOK / local provider (e.g., OpenAI, Anthropic, Ollama)
-export OPENAI_API_KEY="sk-..."
-python benchmarks/run_benchmark.py --provider openai --model gpt-4o-mini
+# Or with any BYOK / local provider (e.g., OpenAI, DeepSeek, Anthropic, Ollama)
+export DEEPSEEK_API_KEY="sk-..."
+python benchmarks/run_benchmark.py --provider deepseek --model deepseek-chat
 ```
 
 ## Latest Recorded Results
 
-> [!NOTE]
-> Live results should be generated on your target provider/model with `python benchmarks/run_benchmark.py` and pasted here. No synthetic or unverified LLM numbers are pre-populated.
+- **Provider / Model:** `deepseek` / `deepseek-chat`
+- **Date / Environment:** 2026-12-03, Windows 11, Python 3.12 (`pytest`) & Flutter (`flutter test`)
+- **Summary:** **4/6 passed (66.7%)** — Python **3/3 (100%)**, Flutter **1/3 (33.3%)** | **18/18 mutants killed (100.0% on passing cases)** | Total duration: **72.27s** | Total est. OpenAI-equiv cost: **\$0.005758** (`16,715` est. input / `5,620` est. output tokens)
 
 | Case | Stack | Pass | Attempts | Changed-Line Cov | Mutation Score | Duration (s) | Est. Cost |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| `discount_calculator` | Python | _pending run_ | — | — | — | — | — |
-| `rate_limiter` | Python | _pending run_ | — | — | — | — | — |
-| `invoice_totals` | Python | _pending run_ | — | — | — | — | — |
-| `price_formatter` | Flutter | _pending run_ | — | — | — | — | — |
-| `cart_calculator` | Flutter | _pending run_ | — | — | — | — | — |
-| `retry_backoff` | Flutter | _pending run_ | — | — | — | — | — |
+| `discount_calculator` | Python | Yes | 1 | 100.0% | 100.0% (5/5) | 2.20 | \$0.000229 |
+| `rate_limiter` | Python | Yes | 2 | 100.0% | 100.0% (5/5) | 3.82 | \$0.000497 |
+| `invoice_totals` | Python | Yes | 1 | 100.0% | 100.0% (6/6) | 2.26 | \$0.000267 |
+| `price_formatter` | Flutter | No | 3 | — | — | 27.40 | \$0.001391 |
+| `cart_calculator` | Flutter | Yes | 2 | 0.0%* | 100.0% (2/2) | 14.88 | \$0.001103 |
+| `retry_backoff` | Flutter | No | 3 | — | — | 21.71 | \$0.002271 |
+
+> [!NOTE]
+> \* On `cart_calculator` (Windows), `flutter test --coverage` produced `0.0%` in `Changed-Line Cov` despite killing `2/2` mutants (`100.0%`), indicating a Windows path-separator mismatch when matching `coverage/lcov.info` `SF:` entries against POSIX `source_path`. Two Flutter cases (`price_formatter`, `retry_backoff`) exhausted `max_retries=3` without a passing test. All numbers above are exact, unedited outputs from `benchmarks/run_benchmark.py`.

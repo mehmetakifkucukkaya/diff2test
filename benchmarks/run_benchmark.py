@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -267,12 +268,14 @@ def _flutter_changed_line_coverage(
     test_path: Path,
     changed_lines: set[int],
 ) -> float | None:
+    flutter_exe = shutil.which("flutter") or "flutter"
     res = subprocess.run(
-        ["flutter", "test", "--coverage", test_path.as_posix()],
+        [flutter_exe, "test", "--coverage", test_path.as_posix()],
         cwd=repo_root,
         capture_output=True,
         text=True,
         encoding="utf-8",
+        errors="replace",
         check=False,
         timeout=180,
     )
@@ -312,7 +315,14 @@ def run_benchmark(
                 p.parent.mkdir(parents=True, exist_ok=True)
                 p.write_text(content, encoding="utf-8", newline="\n")
             if case.stack == "Flutter":
-                subprocess.run(["flutter", "pub", "get", "--offline"], cwd=root, check=False)
+                flutter_exe = shutil.which("flutter") or "flutter"
+                pub_res = subprocess.run(
+                    [flutter_exe, "pub", "get", "--offline"],
+                    cwd=root,
+                    check=False,
+                )
+                if pub_res.returncode != 0:
+                    subprocess.run([flutter_exe, "pub", "get"], cwd=root, check=False)
             _git(root, "add", ".")
             _git(root, "commit", "-m", "base")
 
