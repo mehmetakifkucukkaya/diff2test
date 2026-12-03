@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.4.0](https://github.com/mehmetakifkucukkaya/diff2test/compare/v0.3.0...v0.4.0) (2026-12-03)
+
+
+### Features
+
+* **profiles:** add rust-cargo profile ([#46](https://github.com/mehmetakifkucukkaya/diff2test/issues/46)) ([0b199ac](https://github.com/mehmetakifkucukkaya/diff2test/commit/0b199ac551498e7d3f72d1c369cacf9e08457445)), closes [#26](https://github.com/mehmetakifkucukkaya/diff2test/issues/26)
+* **quality:** add changed-line coverage, mutation testing, and Python/Flutter benchmark harness ([#51](https://github.com/mehmetakifkucukkaya/diff2test/issues/51)) ([f9cc6c1](https://github.com/mehmetakifkucukkaya/diff2test/commit/f9cc6c1fdd2c5fbde3468a2264f26acf433f4940))
+* **symbols:** add optional tree-sitter symbol extraction with regex fallback ([#47](https://github.com/mehmetakifkucukkaya/diff2test/issues/47)) ([63a958e](https://github.com/mehmetakifkucukkaya/diff2test/commit/63a958ef190bfe6863de95a8d8b8b76e5a06f48d))
+
+
+### Bug Fixes
+
+* **context:** apply profile test_dir, test_file_pattern, and example_globs ([#50](https://github.com/mehmetakifkucukkaya/diff2test/issues/50)) ([52a8665](https://github.com/mehmetakifkucukkaya/diff2test/commit/52a8665320571250ca34f181ebdf06975ea4b638))
+* **git:** preserve deletion-only diff hunks in filter, symbols, and prompts ([#49](https://github.com/mehmetakifkucukkaya/diff2test/issues/49)) ([81b92c1](https://github.com/mehmetakifkucukkaya/diff2test/commit/81b92c1a340f4986f683b556ec7322a38b00e965))
+* **runner:** harden hollow-test, assertion-weakening, and changed-symbol guards ([#48](https://github.com/mehmetakifkucukkaya/diff2test/issues/48)) ([bd73c6e](https://github.com/mehmetakifkucukkaya/diff2test/commit/bd73c6eeb94a99ba0b43a6e2dfa23f00893201d7))
+
+
+### Documentation
+
+* sync README provider list and fallback_model with v0.3.0 ([#44](https://github.com/mehmetakifkucukkaya/diff2test/issues/44)) ([b2b7c5e](https://github.com/mehmetakifkucukkaya/diff2test/commit/b2b7c5e7403ff435e69bc878ee50d207a449394b))
+
 ## [0.3.0](https://github.com/mehmetakifkucukkaya/diff2test/compare/v0.2.0...v0.3.0) (2026-12-02)
 
 
