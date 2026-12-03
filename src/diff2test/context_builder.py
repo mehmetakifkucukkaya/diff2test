@@ -3,6 +3,8 @@
 import re
 from pathlib import Path, PurePosixPath
 
+import yaml
+
 from diff2test.models import Attempt, Config, FileChange, Message, TestContext
 from diff2test.profiles import Profile, load_profile, select_profile
 from diff2test.prompts import load_prompt
@@ -312,6 +314,27 @@ def collect_source_context(repo_root: Path, change: FileChange, max_lines: int =
     return content
 
 
+def _resolve_dart_package_import(repo_root: Path, source_path: str) -> str | None:
+    """Resolve ``package:<name>/...`` import URI from ``pubspec.yaml`` for ``lib/`` files."""
+    pubspec_path = repo_root / "pubspec.yaml"
+    if not pubspec_path.is_file():
+        return None
+    try:
+        data = yaml.safe_load(pubspec_path.read_text(encoding="utf-8", errors="replace"))
+    except (OSError, yaml.YAMLError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    pkg_name = data.get("name")
+    if not isinstance(pkg_name, str) or not pkg_name.strip():
+        return None
+
+    norm = source_path.replace("\\", "/").lstrip("./")
+    if not norm.startswith("lib/"):
+        return None
+    return f"package:{pkg_name.strip()}/{norm[4:]}"
+
+
 def _format_diff_lines(change: FileChange) -> str:
     lines: list[str] = []
     for hunk in change.hunks:
@@ -351,6 +374,14 @@ def build_context(
     source_code = collect_source_context(repo_root, change)
 
     instructions = active_profile.instructions.strip()
+    if change.language == "dart" or active_profile.language == "dart" or cfg.framework == "flutter":
+        dart_import = _resolve_dart_package_import(repo_root, change.path)
+        if dart_import:
+            import_hint = (
+                f"- Import the target file using `import '{dart_import}';` "
+                "(do not use relative `../lib/...` imports or guess a different package name)."
+            )
+            instructions = f"{instructions}\n{import_hint}".strip()
     if cfg.extra_instructions.strip():
         instructions = f"{instructions}\n\n{cfg.extra_instructions.strip()}".strip()
 

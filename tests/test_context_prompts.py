@@ -93,3 +93,43 @@ def test_format_diff_lines_includes_removed_lines() -> None:
     )
     formatted = _format_diff_lines(change)
     assert "-2:     if not user.is_admin:" in formatted
+
+
+def test_build_context_injects_dart_package_import_from_pubspec(tmp_path: Path) -> None:
+    (tmp_path / "pubspec.yaml").write_text("name: my_app\n", encoding="utf-8")
+    for rel in ("lib/price_formatter.dart", "lib/features/cart.dart"):
+        src = tmp_path / rel
+        src.parent.mkdir(parents=True, exist_ok=True)
+        src.write_text("int fn() => 1;\n", encoding="utf-8")
+
+    cfg = Config(framework="flutter")
+
+    ctx_top = build_context(
+        tmp_path,
+        FileChange(path="lib/price_formatter.dart", status="A", language="dart"),
+        cfg,
+    )
+    assert "import 'package:my_app/price_formatter.dart';" in ctx_top.profile_instructions
+
+    ctx_nested = build_context(
+        tmp_path,
+        FileChange(path="lib/features/cart.dart", status="A", language="dart"),
+        cfg,
+    )
+    assert "import 'package:my_app/features/cart.dart';" in ctx_nested.profile_instructions
+
+
+def test_build_context_ignores_missing_or_invalid_pubspec(tmp_path: Path) -> None:
+    src = tmp_path / "lib" / "app.dart"
+    src.parent.mkdir(parents=True)
+    src.write_text("int fn() => 1;\n", encoding="utf-8")
+
+    cfg = Config(framework="flutter")
+    change = FileChange(path="lib/app.dart", status="A", language="dart")
+
+    ctx_missing = build_context(tmp_path, change, cfg)
+    assert "Import the target file using" not in ctx_missing.profile_instructions
+
+    (tmp_path / "pubspec.yaml").write_text(": [invalid yaml", encoding="utf-8")
+    ctx_invalid = build_context(tmp_path, change, cfg)
+    assert "Import the target file using" not in ctx_invalid.profile_instructions

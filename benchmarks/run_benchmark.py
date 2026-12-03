@@ -305,7 +305,7 @@ def run_benchmark(
     records: list[dict[str, object]] = []
 
     for case in cases:
-        with tempfile.TemporaryDirectory() as td:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
             root = Path(td)
             _git(root, "init", "-b", "main")
             _git(root, "config", "user.name", "Benchmark")

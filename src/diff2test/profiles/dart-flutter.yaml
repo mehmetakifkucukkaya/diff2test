@@ -8,6 +8,7 @@ example_globs:
   - "test/*_test.dart"
 instructions: |
   - Use `package:flutter_test/flutter_test.dart` (`test(...)`, `testWidgets(...)`, `group(...)`, `expect(...)`).
+  - Always import files under `lib/` via `package:<pubspec_name>/...` (never relative `../lib/...` imports, which break `flutter test --coverage`).
   - Match the mocking library used in the example tests (`mocktail` vs `mockito`); never mix both.
   - Keep tests null-safe and test empty lists, null/missing fields, and error states alongside widget/unit happy paths.
   - For widget tests, wrap widgets in `MaterialApp` / `Scaffold` when required and call `await tester.pumpWidget(...)`.

@@ -42,16 +42,16 @@ python benchmarks/run_benchmark.py --provider deepseek --model deepseek-chat
 
 - **Provider / Model:** `deepseek` / `deepseek-chat`
 - **Date / Environment:** 2026-12-03, Windows 11, Python 3.12 (`pytest`) & Flutter (`flutter test`)
-- **Summary:** **4/6 passed (66.7%)** — Python **3/3 (100%)**, Flutter **1/3 (33.3%)** | **18/18 mutants killed (100.0% on passing cases)** | Total duration: **72.27s** | Total est. OpenAI-equiv cost: **\$0.005758** (`16,715` est. input / `5,620` est. output tokens)
+- **Summary:** **5/6 passed (83.3%)** — Python **3/3 (100%)**, Flutter **2/3 (66.7%)** | **19/19 mutants killed (100.0% on passing cases)** | Avg changed-line cov on passing cases: **95.6%** | Total duration: **44.91s** | Total est. OpenAI-equiv cost: **\$0.004153** (`8,959` est. input / `4,683` est. output tokens)
 
 | Case | Stack | Pass | Attempts | Changed-Line Cov | Mutation Score | Duration (s) | Est. Cost |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| `discount_calculator` | Python | Yes | 1 | 100.0% | 100.0% (5/5) | 2.20 | \$0.000229 |
-| `rate_limiter` | Python | Yes | 2 | 100.0% | 100.0% (5/5) | 3.82 | \$0.000497 |
-| `invoice_totals` | Python | Yes | 1 | 100.0% | 100.0% (6/6) | 2.26 | \$0.000267 |
-| `price_formatter` | Flutter | No | 3 | — | — | 27.40 | \$0.001391 |
-| `cart_calculator` | Flutter | Yes | 2 | 0.0%* | 100.0% (2/2) | 14.88 | \$0.001103 |
-| `retry_backoff` | Flutter | No | 3 | — | — | 21.71 | \$0.002271 |
+| `discount_calculator` | Python | Yes | 2 | 100.0% | 100.0% (5/5) | 4.23 | \$0.000572 |
+| `rate_limiter` | Python | Yes | 2 | 100.0% | 100.0% (5/5) | 4.18 | \$0.000597 |
+| `invoice_totals` | Python | Yes | 2 | 100.0% | 100.0% (6/6) | 4.47 | \$0.000649 |
+| `price_formatter` | Flutter | Yes | 1 | 100.0% | 100.0% (1/1) | 7.26 | \$0.000306 |
+| `cart_calculator` | Flutter | Yes | 1 | 77.8% | 100.0% (2/2) | 8.01 | \$0.000417 |
+| `retry_backoff` | Flutter | No* | 3 | — | — | 16.76 | \$0.001612 |
 
 > [!NOTE]
-> \* On `cart_calculator` (Windows), `flutter test --coverage` produced `0.0%` in `Changed-Line Cov` despite killing `2/2` mutants (`100.0%`), indicating a Windows path-separator mismatch when matching `coverage/lcov.info` `SF:` entries against POSIX `source_path`. Two Flutter cases (`price_formatter`, `retry_backoff`) exhausted `max_retries=3` without a passing test. All numbers above are exact, unedited outputs from `benchmarks/run_benchmark.py`.
+> \* `retry_backoff` failed because the generated test passed a large `attempt` value and caught a real 64-bit bit-shift overflow bug in the fixture (`1 << (attempt - 1)` overflows to `0` in Dart VM instead of capping at `30`), and the self-healing loop did not weaken the assertion (`Expected: <30>`, `Actual: <0>`) to lock in the buggy behavior. All numbers above are exact, unedited outputs from `benchmarks/run_benchmark.py`.
