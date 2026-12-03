@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.6.0](https://github.com/mehmetakifkucukkaya/diff2test/compare/v0.5.0...v0.6.0) (2026-12-03)
+
+
+### Features
+
+* **quality:** add quality thresholds, surviving-mutant feedback, and PR gate warnings ([#62](https://github.com/mehmetakifkucukkaya/diff2test/issues/62)) ([8a7fa37](https://github.com/mehmetakifkucukkaya/diff2test/commit/8a7fa37cffba1b4f090fad7974f03f601da7f0fb))
+
+
+### Bug Fixes
+
+* **quality:** use target Python interpreter for coverage and add Go/TS coverage ([#61](https://github.com/mehmetakifkucukkaya/diff2test/issues/61)) ([66d1439](https://github.com/mehmetakifkucukkaya/diff2test/commit/66d1439d878ea5cc043547e9a9218e7d95b1ccf6))
+
+
+### Documentation
+
+* link live quality-checked demo PR and add DI service benchmark ([#59](https://github.com/mehmetakifkucukkaya/diff2test/issues/59)) ([a75dd24](https://github.com/mehmetakifkucukkaya/diff2test/commit/a75dd2435e8709fe66c68a2308055d995efd9d9e))
+
 ## [0.5.0](https://github.com/mehmetakifkucukkaya/diff2test/compare/v0.4.0...v0.5.0) (2026-12-03)
 
 
