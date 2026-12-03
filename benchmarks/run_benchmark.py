@@ -152,6 +152,45 @@ def _build_cases() -> list[BenchmarkCase]:
             language="python",
         ),
         BenchmarkCase(
+            name="order_service",
+            stack="Python (DI/Mock)",
+            framework="pytest",
+            test_command=py_cmd,
+            base_files={
+                "pyproject.toml": "[project]\nname = 'bench'\n",
+                "src/__init__.py": "",
+                "tests/test_health.py": (
+                    "from unittest.mock import Mock\n\n"
+                    "def test_mock_style():\n"
+                    "    repo = Mock()\n"
+                    "    repo.ping.return_value = True\n"
+                    "    assert repo.ping() is True\n"
+                ),
+            },
+            pr_files={
+                "src/order_service.py": (
+                    "from typing import Protocol\n\n\n"
+                    "class OrderRepo(Protocol):\n"
+                    "    def get_stock(self, sku: str) -> int: ...\n"
+                    "    def save_order(self, sku: str, qty: int) -> str: ...\n\n\n"
+                    "class OrderService:\n"
+                    "    def __init__(self, repo: OrderRepo, gateway: object) -> None:\n"
+                    "        self.repo = repo\n"
+                    "        self.gateway = gateway\n\n"
+                    "    def place_order(self, sku: str, qty: int) -> str:\n"
+                    "        if qty <= 0:\n"
+                    "            raise ValueError('qty must be positive')\n"
+                    "        if self.repo.get_stock(sku) < qty:\n"
+                    "            raise RuntimeError('insufficient stock')\n"
+                    "        order_id = self.repo.save_order(sku, qty)\n"
+                    "        self.gateway.charge(order_id, qty)\n"
+                    "        return order_id\n"
+                ),
+            },
+            source_path="src/order_service.py",
+            language="python",
+        ),
+        BenchmarkCase(
             name="price_formatter",
             stack="Flutter",
             framework="flutter",
@@ -300,8 +339,11 @@ def run_benchmark(
     *,
     provider: str = "github",
     model: str = "openai/gpt-4o-mini",
+    case_filter: str | None = None,
 ) -> dict[str, object]:
     cases = _build_cases()
+    if case_filter:
+        cases = [c for c in cases if c.name == case_filter]
     records: list[dict[str, object]] = []
 
     for case in cases:
@@ -412,7 +454,12 @@ if __name__ == "__main__":
         default="openai/gpt-4o-mini",
         help="Model identifier (default: openai/gpt-4o-mini)",
     )
+    parser.add_argument(
+        "--case",
+        default=None,
+        help="Optional single case name to run",
+    )
     args = parser.parse_args()
-    summary = run_benchmark(provider=args.provider, model=args.model)
+    summary = run_benchmark(provider=args.provider, model=args.model, case_filter=args.case)
     print("=== SUMMARY ===")
     print(json.dumps(summary, indent=2))

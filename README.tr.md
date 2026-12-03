@@ -11,7 +11,7 @@
 
 ![diff2test CLI akış önizlemesi (örnek)](docs/assets/cli-demo.gif)
 
-*(Örnek CLI akış önizlemesi. Örnek FastAPI yapılandırması ve workflow kurulumu için [mehmetakifkucukkaya/diff2test-demo](https://github.com/mehmetakifkucukkaya/diff2test-demo) deposuna bakabilirsiniz.)*
+*(Örnek CLI akış önizlemesi. `diff2test@v0` ile `quality-check: "true"` açıkken gerçek bir FastAPI PR'ında üretilen **canlı raporu** görmek için: [mehmetakifkucukkaya/diff2test-demo#1](https://github.com/mehmetakifkucukkaya/diff2test-demo/pull/1).)*
 
 ## Nasıl Çalışır?
 
@@ -94,7 +94,8 @@ diff2test init
   - **Hız limitleri (`429`):** Varsayılan `fail-on-error: false` sayesinde kota aşımında PR kırılmaz, uyarı yorumu bırakılır. Gerekirse `.diff2test.yml` içinde `fallback_provider` / `fallback_model` tanımlayın, `model` değiştirin veya BYOK `api-key` kullanın.
   - **Fork PR'ları:** Fork'tan açılan PR'larda yazma izni olmadığı için `mode: commit` otomatik olarak `mode: comment` moduna düşer.
   - **Shallow clone:** `fetch-depth: 0` önerilir; `fetch-depth: 1` kullanılırsa `diff2test` taban dalını otomatik fetch eder.
-  - **Üretilen assertion'ları gözden geçirin:** Self-healing döngüsü testlerin mevcut koda karşı geçtiğini doğrular, ancak kaynak kodun iş mantığına uygun olduğunu garanti etmez. Hatalı bir davranışın geçen test olarak kalıcılaşmaması için PR'lardaki beklenen değerleri mutlaka inceleyin.
+  - **Üretilen assertion'ları gözden geçirin:** Self-healing döngüsü testlerin mevcut koda karşı geçtiğini doğrular, ancak kaynak kodun iş mantığına uygun olduğunu garanti etmez. Hatalı bir davranışın geçen test olarak kalıcılaşmaması için PR'lardaki beklenen değerleri mutlaka inceleyin (varsayılan mod zaten `mode: comment`'tir).
+  - **En uygun kullanım alanı / Kapsam:** İş mantığı, dependency injection ile mock'lanabilen servis katmanları ve odaklı birim/widget testlerinde en yüksek verimi verir (bkz. [Benchmark ve Kalite Ölçümü](docs/benchmarks.md)); ağır çoklu-servis veritabanı veya uçtan uca entegrasyon testlerinin yerini almaz.
 
 ## Dokümantasyon
 
