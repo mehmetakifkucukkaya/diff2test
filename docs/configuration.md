@@ -65,8 +65,8 @@
 
 ## Environment Variables
 
-- **Config overrides:** `DIFF2TEST_TEST_COMMAND`, `DIFF2TEST_FRAMEWORK`, `DIFF2TEST_PROFILE`, `DIFF2TEST_PROVIDER`, `DIFF2TEST_MODEL`, `DIFF2TEST_BASE_REF`, `DIFF2TEST_MAX_FILES`, `DIFF2TEST_MAX_DIFF_LINES`, `DIFF2TEST_MAX_RETRIES`, `DIFF2TEST_TEST_TIMEOUT_SEC`, `DIFF2TEST_EXCLUDE` (comma-separated), `DIFF2TEST_EXTRA_INSTRUCTIONS`, `DIFF2TEST_OUTPUT_MODE`.
-- **Credentials & endpoints:** `GITHUB_TOKEN` (GitHub Models), `DIFF2TEST_API_KEY` (generic BYOK override), `DIFF2TEST_BASE_URL` (for `openai-compatible`), `OPENAI_API_KEY`, `GROQ_API_KEY`, `DEEPSEEK_API_KEY`, `GEMINI_API_KEY`.
+- **Config overrides:** `DIFF2TEST_TEST_COMMAND`, `DIFF2TEST_FRAMEWORK`, `DIFF2TEST_PROFILE`, `DIFF2TEST_PROVIDER`, `DIFF2TEST_MODEL`, `DIFF2TEST_FALLBACK_PROVIDER`, `DIFF2TEST_FALLBACK_MODEL`, `DIFF2TEST_BASE_REF`, `DIFF2TEST_MAX_FILES`, `DIFF2TEST_MAX_DIFF_LINES`, `DIFF2TEST_MAX_RETRIES`, `DIFF2TEST_TEST_TIMEOUT_SEC`, `DIFF2TEST_EXCLUDE` (comma-separated), `DIFF2TEST_EXTRA_INSTRUCTIONS`, `DIFF2TEST_OUTPUT_MODE`.
+- **Credentials & endpoints:** `GITHUB_TOKEN` (GitHub Models), `DIFF2TEST_API_KEY` (generic BYOK override), `DIFF2TEST_BASE_URL` (for `openai-compatible`), `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GROQ_API_KEY`, `DEEPSEEK_API_KEY`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, `MISTRAL_API_KEY`.
 
 ---
 
@@ -79,14 +79,14 @@ provider: github
 model: openai/gpt-4o-mini
 ```
 
-### OpenAI / DeepSeek / Groq / Gemini
+### OpenAI / Anthropic / DeepSeek / Groq / Gemini / OpenRouter / Mistral
 
 ```yaml
-provider: openai          # or: deepseek, groq, gemini
-model: gpt-4o-mini        # or: deepseek-chat, llama-3.3-70b-versatile, gemini-2.5-flash
+provider: openai          # or: anthropic, deepseek, groq, gemini, openrouter, mistral
+model: gpt-4o-mini        # or: claude-3-5-sonnet-latest, deepseek-chat, llama-3.3-70b-versatile, gemini-2.5-flash
 ```
 
-Set `OPENAI_API_KEY`, `DEEPSEEK_API_KEY`, `GROQ_API_KEY`, `GEMINI_API_KEY`, or `DIFF2TEST_API_KEY`.
+Set `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `DEEPSEEK_API_KEY`, `GROQ_API_KEY`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, `MISTRAL_API_KEY`, or `DIFF2TEST_API_KEY`.
 
 ### Ollama (100% Local)
 
@@ -95,11 +95,11 @@ provider: ollama
 model: qwen2.5-coder:14b
 ```
 
-### Anthropic & Other Providers via LiteLLM
+### Other Providers via LiteLLM (Bedrock, Vertex AI, Cohere, etc.)
 
 Install `pip install "diff-to-test[litellm]"` and configure:
 
 ```yaml
 provider: litellm
-model: anthropic/claude-3-5-sonnet-latest
+model: bedrock/anthropic.claude-3-5-sonnet-20241022-v2:0
 ```

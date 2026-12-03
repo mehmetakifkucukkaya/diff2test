@@ -89,7 +89,7 @@ diff2test init
 - **Cost:**
   Using the default `github` provider runs on GitHub Models via `GITHUB_TOKEN` (subject to GitHub Models rate limits). You can switch to any built-in provider (`openai`, `anthropic`, `gemini`, `deepseek`, `groq`, `openrouter`, `mistral`, `ollama`, `lmstudio`, `openai-compatible`, or `litellm`) at any time.
 - **Supported Languages & Frameworks:**
-  Built-in profiles are included for `pytest` (`python-fastapi`), `flutter test` (`dart-flutter`), `go test` (`go-testing`), `vitest` (`typescript-vitest`), and `jest` (`typescript-jest`). Generic `npm test` and `cargo test` auto-detection is currently experimental (`generic` profile by default). Additional frameworks can be added via [custom YAML profiles](docs/writing-profiles.md).
+  Built-in profiles are included for `pytest` (`python-fastapi`), `flutter test` (`dart-flutter`), `go test` (`go-testing`), `vitest` (`typescript-vitest`), `jest` (`typescript-jest`), and `cargo test` (`rust-cargo`). Generic `npm test` auto-detection is currently experimental (`generic` profile by default). Additional frameworks can be added via [custom YAML profiles](docs/writing-profiles.md).
 - **Known Limitations & Troubleshooting:**
   - **Rate limits (`429`):** By default `fail-on-error` is `false`, so rate limits post a warning comment without breaking your PR. Configure `fallback_provider` / `fallback_model` in `.diff2test.yml`, switch `model`, or use a BYOK `api-key` if you hit GitHub Models quotas.
   - **Fork PRs:** Pull requests from forks lack write tokens, so `mode: commit` automatically falls back to `mode: comment`.
