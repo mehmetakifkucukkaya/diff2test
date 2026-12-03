@@ -164,3 +164,61 @@ def test_evaluate_test_quality_returns_coverage_and_mutation(tmp_path: Path) -> 
     assert mut is not None
     assert mut.total == 1
     assert mut.killed == 1
+
+
+def test_resolve_python_executable_prefers_test_command_interpreter(tmp_path: Path) -> None:
+    from diff2test.quality import _resolve_python_executable
+
+    py_exe = Path(sys.executable)
+    assert Path(_resolve_python_executable(f'"{py_exe.as_posix()}" -m pytest {{test_path}}')) == (
+        py_exe
+    )
+
+    fake_bin = tmp_path / "venv" / "bin"
+    fake_bin.mkdir(parents=True)
+    fake_pytest = fake_bin / "pytest"
+    fake_python = fake_bin / "python"
+    fake_pytest.write_text("#!/bin/sh\n", encoding="utf-8")
+    fake_python.write_text("", encoding="utf-8")
+    assert _resolve_python_executable(f'"{fake_pytest.as_posix()}" {{test_path}}') == str(
+        fake_python
+    )
+
+
+def test_measure_python_coverage_uses_test_command_interpreter(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    src = tmp_path / "src" / "calc.py"
+    src.parent.mkdir(parents=True)
+    src.write_text("def add(a: int, b: int) -> int:\n    return a + b\n", encoding="utf-8")
+    test_file = tmp_path / "tests" / "test_calc.py"
+    test_file.parent.mkdir(parents=True)
+    test_file.write_text(
+        "from src.calc import add\n\ndef test_add():\n    assert add(1, 2) == 3\n",
+        encoding="utf-8",
+    )
+
+    real_exe = sys.executable
+    monkeypatch.setattr(sys, "executable", str(tmp_path / "missing_python"))
+    cov = measure_python_changed_line_coverage(
+        tmp_path,
+        "src/calc.py",
+        Path("tests/test_calc.py"),
+        {2},
+        test_command=f'"{Path(real_exe).as_posix()}" -m pytest {{test_path}} -q',
+    )
+    assert cov.coverage_ratio == 1.0
+    assert cov.executed_lines == (2,)
+
+
+def test_parse_go_coverprofile_executed_lines() -> None:
+    from diff2test.quality import parse_go_coverprofile_executed_lines
+
+    profile = (
+        "mode: set\n"
+        "github.com/acme/app/pkg/math.go:10.2,12.15 2 1\n"
+        "github.com/acme/app/pkg/math.go:13.2,14.10 1 0\n"
+        "github.com\\acme\\app\\pkg\\other.go:5.1,6.2 1 3\n"
+    )
+    assert parse_go_coverprofile_executed_lines(profile, "pkg/math.go") == {10, 11, 12}

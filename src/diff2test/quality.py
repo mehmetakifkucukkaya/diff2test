@@ -5,6 +5,7 @@ import copy
 import json
 import logging
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -79,12 +80,72 @@ def _python_executable_lines(source_code: str) -> set[int]:
     return exec_lines
 
 
+def _sibling_python(pytest_bin: Path) -> str | None:
+    parent = pytest_bin.parent
+    for name in ("python", "python3", "python.exe"):
+        candidate = parent / name
+        if candidate.is_file():
+            return str(candidate)
+    try:
+        first_line = pytest_bin.read_text(encoding="utf-8", errors="ignore").splitlines()[0]
+    except (OSError, IndexError):
+        return None
+    if first_line.startswith("#!"):
+        shebang = first_line[2:].strip().split()
+        if shebang and Path(shebang[0]).is_file():
+            return shebang[0]
+    return None
+
+
+def _current_env_has_pytest() -> bool:
+    parent = Path(sys.executable).parent
+    return any((parent / name).is_file() for name in ("pytest", "pytest.exe"))
+
+
+def _resolve_python_executable(test_command: str | None) -> str:
+    """Resolve the target project's Python interpreter from ``test_command`` or PATH."""
+    if test_command:
+        try:
+            parts = shlex.split(test_command, posix=True)
+        except ValueError:
+            parts = []
+        if parts:
+            exe = parts[0]
+            base = Path(exe).name.lower()
+            if base.startswith("python"):
+                return shutil.which(exe) or exe
+            if base.startswith("pytest"):
+                if "/" not in exe and "\\" not in exe and _current_env_has_pytest():
+                    return sys.executable
+                resolved_pytest = shutil.which(exe) or exe
+                sibling = _sibling_python(Path(resolved_pytest))
+                if sibling:
+                    return sibling
+
+    if _current_env_has_pytest():
+        return sys.executable
+
+    path_pytest = shutil.which("pytest")
+    if path_pytest:
+        sibling = _sibling_python(Path(path_pytest))
+        if sibling:
+            return sibling
+
+    for candidate in ("python3", "python"):
+        found = shutil.which(candidate)
+        if found:
+            return found
+
+    return sys.executable
+
+
 def measure_python_changed_line_coverage(
     repo_root: Path,
     source_rel_path: str,
     test_rel_path: Path,
     changed_lines: set[int],
     *,
+    test_command: str | None = None,
     timeout_sec: int = 120,
 ) -> CoverageResult:
     """Run pytest with ``sys.settrace`` to verify which changed lines actually execute."""
@@ -125,9 +186,10 @@ def measure_python_changed_line_coverage(
         f"pathlib.Path({str(out_path)!r}).write_text(json.dumps(sorted(hits)), encoding='utf-8')\n"
         "sys.exit(rc)\n"
     )
+    py_exe = _resolve_python_executable(test_command)
     try:
         subprocess.run(
-            [sys.executable, "-c", harness],
+            [py_exe, "-c", harness],
             cwd=repo_root,
             capture_output=True,
             text=True,
@@ -170,6 +232,39 @@ def parse_lcov_executed_lines(lcov_text: str, target_rel_path: str) -> set[int]:
                     continue
                 if hits > 0:
                     executed.add(lineno)
+    return executed
+
+
+def parse_go_coverprofile_executed_lines(profile_text: str, target_rel_path: str) -> set[int]:
+    """Extract executed 1-based line numbers for ``target_rel_path`` from Go coverprofile."""
+    target_norm = target_rel_path.replace("\\", "/").lstrip("./")
+    executed: set[int] = set()
+
+    for raw_line in profile_text.splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("mode:"):
+            continue
+        parts = line.split()
+        if len(parts) < 3 or ":" not in parts[0]:
+            continue
+        file_part, span_part = parts[0].rsplit(":", 1)
+        file_norm = file_part.replace("\\", "/").lstrip("./")
+        if file_norm != target_norm and not file_norm.endswith(f"/{target_norm}"):
+            continue
+        try:
+            count = int(parts[2])
+        except ValueError:
+            continue
+        if count <= 0 or "," not in span_part:
+            continue
+        start_str, end_str = span_part.split(",", 1)
+        try:
+            start_line = int(start_str.split(".", 1)[0])
+            end_line = int(end_str.split(".", 1)[0])
+        except ValueError:
+            continue
+        if 1 <= start_line <= end_line:
+            executed.update(range(start_line, end_line + 1))
     return executed
 
 
@@ -338,6 +433,25 @@ def run_mutation_testing(
     )
 
 
+def _executable_nonbrace_lines(
+    repo_root: Path,
+    source_rel_path: str,
+    changed_lines: set[int],
+) -> tuple[int, ...]:
+    src_lines = (
+        (repo_root / source_rel_path).read_text(encoding="utf-8", errors="replace").splitlines()
+    )
+    return tuple(
+        sorted(
+            ln
+            for ln in changed_lines
+            if 1 <= ln <= len(src_lines)
+            and src_lines[ln - 1].strip()
+            and not src_lines[ln - 1].strip().startswith(("}", "{", "//"))
+        )
+    )
+
+
 def _measure_dart_changed_line_coverage(
     repo_root: Path,
     source_rel_path: str,
@@ -373,18 +487,108 @@ def _measure_dart_changed_line_coverage(
         if not had_cov_dir and cov_dir.exists():
             shutil.rmtree(cov_dir, ignore_errors=True)
 
-    src_lines = (
-        (repo_root / source_rel_path).read_text(encoding="utf-8", errors="replace").splitlines()
-    )
-    exec_changed = tuple(
-        sorted(
-            ln
-            for ln in changed_lines
-            if 1 <= ln <= len(src_lines)
-            and src_lines[ln - 1].strip()
-            and not src_lines[ln - 1].strip().startswith(("}", "{", "//"))
+    exec_changed = _executable_nonbrace_lines(repo_root, source_rel_path, changed_lines)
+    executed = tuple(ln for ln in exec_changed if ln in executed_set)
+    return CoverageResult(changed_lines=exec_changed, executed_lines=executed)
+
+
+def _measure_go_changed_line_coverage(
+    repo_root: Path,
+    source_rel_path: str,
+    changed_lines: set[int],
+    *,
+    timeout_sec: int = 180,
+) -> CoverageResult | None:
+    go_exe = shutil.which("go") or "go"
+    with tempfile.NamedTemporaryFile(
+        mode="w", suffix=".cover", delete=False, encoding="utf-8"
+    ) as tmp:
+        cov_path = Path(tmp.name)
+    try:
+        res = subprocess.run(
+            [go_exe, "test", f"-coverprofile={cov_path}", "./..."],
+            cwd=repo_root,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+            timeout=timeout_sec,
         )
-    )
+        if res.returncode != 0 or not cov_path.is_file():
+            return None
+        executed_set = parse_go_coverprofile_executed_lines(
+            cov_path.read_text(encoding="utf-8", errors="replace"),
+            source_rel_path,
+        )
+    except (subprocess.TimeoutExpired, OSError):
+        return None
+    finally:
+        cov_path.unlink(missing_ok=True)
+
+    exec_changed = _executable_nonbrace_lines(repo_root, source_rel_path, changed_lines)
+    executed = tuple(ln for ln in exec_changed if ln in executed_set)
+    return CoverageResult(changed_lines=exec_changed, executed_lines=executed)
+
+
+def _measure_js_ts_changed_line_coverage(
+    repo_root: Path,
+    source_rel_path: str,
+    test_rel_path: Path,
+    changed_lines: set[int],
+    *,
+    framework: str | None,
+    timeout_sec: int = 180,
+) -> CoverageResult | None:
+    npx_exe = shutil.which("npx") or "npx"
+    if framework == "vitest":
+        cmd = [
+            npx_exe,
+            "vitest",
+            "run",
+            "--coverage",
+            "--coverage.reporter=lcov",
+            test_rel_path.as_posix(),
+        ]
+    elif framework == "jest":
+        cmd = [
+            npx_exe,
+            "jest",
+            "--coverage",
+            "--coverageReporters=lcov",
+            "--watchAll=false",
+            test_rel_path.as_posix(),
+        ]
+    else:
+        return None
+
+    cov_dir = repo_root / "coverage"
+    had_cov_dir = cov_dir.exists()
+    try:
+        res = subprocess.run(
+            cmd,
+            cwd=repo_root,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+            timeout=timeout_sec,
+        )
+        lcov_path = cov_dir / "lcov.info"
+        if res.returncode != 0 or not lcov_path.is_file():
+            return None
+        executed_set = parse_lcov_executed_lines(
+            lcov_path.read_text(encoding="utf-8", errors="replace"),
+            source_rel_path,
+        )
+    except (subprocess.TimeoutExpired, OSError):
+        return None
+    finally:
+        if not had_cov_dir and cov_dir.exists():
+            shutil.rmtree(cov_dir, ignore_errors=True)
+
+    exec_changed = _executable_nonbrace_lines(repo_root, source_rel_path, changed_lines)
     executed = tuple(ln for ln in exec_changed if ln in executed_set)
     return CoverageResult(changed_lines=exec_changed, executed_lines=executed)
 
@@ -411,6 +615,7 @@ def evaluate_test_quality(
                 change.path,
                 test_rel_path,
                 changed_lines,
+                test_command=cfg.test_command,
                 timeout_sec=cfg.test_timeout_sec,
             )
         elif change.language == "dart":
@@ -419,6 +624,25 @@ def evaluate_test_quality(
                 change.path,
                 test_rel_path,
                 changed_lines,
+                timeout_sec=cfg.test_timeout_sec,
+            )
+        elif change.language == "go":
+            coverage = _measure_go_changed_line_coverage(
+                repo_root,
+                change.path,
+                changed_lines,
+                timeout_sec=cfg.test_timeout_sec,
+            )
+        elif change.language in {"typescript", "javascript"} and cfg.framework in {
+            "vitest",
+            "jest",
+        }:
+            coverage = _measure_js_ts_changed_line_coverage(
+                repo_root,
+                change.path,
+                test_rel_path,
+                changed_lines,
+                framework=cfg.framework,
                 timeout_sec=cfg.test_timeout_sec,
             )
 
