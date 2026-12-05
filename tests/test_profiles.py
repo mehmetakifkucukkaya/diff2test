@@ -174,6 +174,34 @@ def test_rust_cargo_builtin_profile() -> None:
     assert "rust-cargo" in list_profiles()
 
 
+def test_java_and_kotlin_junit5_builtin_profiles() -> None:
+    java_profile = select_profile("maven")
+    assert java_profile == load_profile("java-junit5")
+    assert java_profile.language == "java"
+    assert java_profile.framework == "junit5"
+    assert java_profile.test_dir == "src/test/java"
+    assert java_profile.test_file_pattern.format(stem="Calc") == "CalcTest.java"
+    assert java_profile.example_globs == ("src/test/java/**/*Test.java",)
+    assert {"@Disabled", "assertTrue(true)"} <= set(java_profile.forbidden_patterns)
+
+    assert select_profile("gradle") == java_profile
+    assert select_profile("maven", language="java") == java_profile
+    assert select_profile("gradle", language=None) == java_profile
+
+    kotlin_profile = select_profile("gradle", language="kotlin")
+    assert kotlin_profile == load_profile("kotlin-junit5")
+    assert kotlin_profile.language == "kotlin"
+    assert kotlin_profile.framework == "junit5"
+    assert kotlin_profile.test_dir == "src/test/kotlin"
+    assert kotlin_profile.test_file_pattern.format(stem="Calc") == "CalcTest.kt"
+    assert kotlin_profile.example_globs == ("src/test/kotlin/**/*Test.kt",)
+    assert {"@Disabled", "assertTrue(true)"} <= set(kotlin_profile.forbidden_patterns)
+
+    assert select_profile("maven", language="kotlin") == kotlin_profile
+    assert select_profile("pytest", language="kotlin").name == "python-fastapi"
+    assert {"java-junit5", "kotlin-junit5"} <= set(list_profiles())
+
+
 def test_typescript_vitest_and_jest_builtin_profiles() -> None:
     vitest_profile = select_profile("vitest")
     assert vitest_profile == load_profile("typescript-vitest")

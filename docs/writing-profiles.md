@@ -4,7 +4,7 @@ A **profile** teaches `diff2test` how tests are written, structured, and verifie
 
 ## Built-in vs. Local Profiles
 
-- **Built-in profiles** live in `src/diff2test/profiles/*.yaml` (`generic`, `python-fastapi`, `dart-flutter`, `go-testing`, `typescript-vitest`, `typescript-jest`).
+- **Built-in profiles** live in `src/diff2test/profiles/*.yaml` (`generic`, `python-fastapi`, `dart-flutter`, `go-testing`, `typescript-vitest`, `typescript-jest`, `rust-cargo`, `php-phpunit`, `php-pest`, `java-junit5`, `kotlin-junit5`).
 - **Repository-local profiles** live in `.diff2test/profiles/<name>.yaml` inside your project and take precedence over built-in profiles with the same name.
 
 To select a profile in `.diff2test.yml`:
@@ -18,7 +18,7 @@ profile: typescript-vitest
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `name` | `string` | Yes | Unique profile identifier (matches filename without `.yaml`). |
-| `language` | `string` | Yes | Canonical language name (`python`, `dart`, `typescript`, `javascript`, `go`, `rust`). |
+| `language` | `string` | Yes | Canonical language name (`python`, `dart`, `typescript`, `javascript`, `go`, `rust`, `php`, `java`, `kotlin`). |
 | `framework` | `string` | Yes | Framework name (e.g., `pytest`, `flutter`, `vitest`, `generic`). |
 | `test_dir` | `string` | Yes | Base directory where generated tests live (e.g., `tests`, `test`, or `.` for colocated). |
 | `test_file_pattern` | `string` | Yes | Target test filename template using `{stem}` and/or `{name}` (e.g., `test_{stem}.py`). |

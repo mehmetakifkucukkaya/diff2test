@@ -44,6 +44,58 @@ def test_count_phpunit_and_pest_tests_and_assertions() -> None:
     assert guard_results == [[]] * len(examples)
 
 
+def test_count_junit5_java_tests_and_assertions() -> None:
+    java_code = """
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+class CalculatorTest {
+    @Test
+    void adds() {
+        assertEquals(3, 1 + 2);
+    }
+
+    @ParameterizedTest
+    void addsParams() {
+        assertEquals(3, 1 + 2);
+    }
+}
+"""
+    assert count_assertions(java_code, "java") == (2, 2)
+    assert check_guards(java_code, None, "java") == []
+
+
+def test_count_junit5_kotlin_tests_and_assertions() -> None:
+    kotlin_code = """
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.Assertions.assertEquals
+
+class CalculatorTest {
+    @Test
+    fun `adds values`() {
+        assertEquals(3, 1 + 2)
+    }
+}
+"""
+    assert count_assertions(kotlin_code, "kotlin") == (1, 1)
+    assert check_guards(kotlin_code, None, "kotlin") == []
+
+
+def test_count_junit5_parameterized_annotations() -> None:
+    annotations = (
+        "@Test",
+        "@ParameterizedTest",
+        "@RepeatedTest(3)",
+        "@TestFactory",
+        "@TestTemplate",
+    )
+    for annotation in annotations:
+        code = f"{annotation}\nvoid testCase() {{\n    assertEquals(1, 1);\n}}\n"
+        assert count_assertions(code, "java") == (1, 1)
+        assert check_guards(code, None, "java") == []
+
+
 def test_check_guards_rejects_empty_syntax_error_and_hollow_tests() -> None:
     assert check_guards("   ", None, "python") == ["generated test code is empty"]
 

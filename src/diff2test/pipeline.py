@@ -15,6 +15,20 @@ from diff2test.runner import (
     write_report,
 )
 
+_JVM_LANGUAGES = frozenset({"java", "kotlin"})
+_JVM_FRAMEWORKS = frozenset({"maven", "gradle"})
+
+
+def _filter_language_family(
+    changes: list[FileChange],
+    framework: str | None,
+) -> list[FileChange]:
+    if framework in _JVM_FRAMEWORKS:
+        return [change for change in changes if change.language in _JVM_LANGUAGES]
+    if framework and framework != "generic":
+        return [change for change in changes if change.language not in _JVM_LANGUAGES]
+    return changes
+
 
 def collect_changes(
     repo_root: Path,
@@ -26,7 +40,8 @@ def collect_changes(
     diff_text = get_diff(repo_root, cfg.base_ref, head_ref)
     parsed = parse_diff(diff_text)
     filtered = filter_changes(parsed, cfg)
-    return enrich_with_symbols(repo_root, filtered)
+    family_filtered = _filter_language_family(filtered, cfg.framework)
+    return enrich_with_symbols(repo_root, family_filtered)
 
 
 def _strengthen_surviving_mutants(
@@ -98,15 +113,23 @@ def run_pipeline(
     if not changes:
         return []
 
-    profile = (
+    explicit_profile = (
         load_profile(cfg.profile, repo_root=repo_root)
         if cfg.profile and cfg.profile != "auto"
-        else select_profile(cfg.framework, repo_root=repo_root)
+        else None
     )
+
+    def profile_for(change: FileChange) -> Profile:
+        return explicit_profile or select_profile(
+            cfg.framework,
+            repo_root=repo_root,
+            language=change.language,
+        )
 
     if dry_run:
         dry_results: list[GenerationResult] = []
         for change in changes:
+            profile = profile_for(change)
             ctx = build_context(repo_root, change, cfg, profile=profile)
             dry_results.append(
                 GenerationResult(
@@ -122,6 +145,7 @@ def run_pipeline(
     llm = client if client is not None else create_client(cfg)
     results: list[GenerationResult] = []
     for change in changes:
+        profile = profile_for(change)
         ctx = build_context(repo_root, change, cfg, profile=profile)
         result = generate_with_healing(
             repo_root,

@@ -99,6 +99,41 @@ def test_cli_init_creates_config_and_respects_force(tmp_path: Path) -> None:
     assert forced.exit_code == 0
 
 
+def test_cli_init_writes_auto_profile_for_maven(tmp_path: Path) -> None:
+    (tmp_path / "pom.xml").write_text("<project/>\n", encoding="utf-8")
+    res = runner.invoke(app, ["init", "--repo", str(tmp_path)])
+    assert res.exit_code == 0
+    content = (tmp_path / ".diff2test.yml").read_text(encoding="utf-8")
+    assert "profile: auto" in content
+    assert 'test_command: "mvn test -Dtest={test_stem}"' in content
+
+
+def test_cli_detect_reports_kotlin_profile_for_kotlin_change(tmp_path: Path) -> None:
+    _git(tmp_path, "init", "-b", "main")
+    _git(tmp_path, "config", "user.name", "Test User")
+    _git(tmp_path, "config", "user.email", "test@example.com")
+    (tmp_path / "pom.xml").write_text("<project/>\n", encoding="utf-8")
+    source = tmp_path / "src" / "main" / "kotlin" / "com" / "example" / "Calc.kt"
+    source.parent.mkdir(parents=True)
+    source.write_text("package com.example\nclass Calc\n", encoding="utf-8")
+    _git(tmp_path, "add", ".")
+    _git(tmp_path, "commit", "-m", "initial")
+
+    _git(tmp_path, "checkout", "-b", "feat/kotlin")
+    source.write_text(
+        "package com.example\nclass Calc {\n    fun add(a: Int, b: Int): Int = a + b\n}\n",
+        encoding="utf-8",
+    )
+    _git(tmp_path, "add", ".")
+    _git(tmp_path, "commit", "-m", "change kotlin")
+
+    res = runner.invoke(app, ["detect", "--repo", str(tmp_path), "--base", "main", "--json"])
+    assert res.exit_code == 0
+    payload = json.loads(res.output)
+    assert payload["framework"] == "maven"
+    assert payload["profile"] == "kotlin-junit5"
+
+
 def test_cli_exit_codes_and_summary_output(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
