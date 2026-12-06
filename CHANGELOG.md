@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.7.0](https://github.com/mehmetakifkucukkaya/diff2test/compare/v0.6.0...v0.7.0) (2026-12-06)
+
+
+### Features
+
+* **lang:** add Java and Kotlin (JUnit 5 - Maven / Gradle) support ([#65](https://github.com/mehmetakifkucukkaya/diff2test/issues/65)) ([2a0a2a9](https://github.com/mehmetakifkucukkaya/diff2test/commit/2a0a2a93a93a7531e296241b4a256786c76c6400))
+
+
+### Bug Fixes
+
+* **flutter:** count verify() assertions, include Dart test helpers, and ignore empty LCOV ([#63](https://github.com/mehmetakifkucukkaya/diff2test/issues/63)) ([73e27c7](https://github.com/mehmetakifkucukkaya/diff2test/commit/73e27c798c98f857a058ac7c83dbac764b60bdfa))
+
 ## [0.6.0](https://github.com/mehmetakifkucukkaya/diff2test/compare/v0.5.0...v0.6.0) (2026-12-03)
 
 
