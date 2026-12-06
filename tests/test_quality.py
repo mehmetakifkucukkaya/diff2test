@@ -1,5 +1,6 @@
 """Unit tests for changed-line execution coverage and mutation testing."""
 
+import subprocess
 import sys
 from pathlib import Path
 
@@ -468,3 +469,747 @@ def test_check_quality_thresholds_and_surviving_mutant_strengthening(tmp_path: P
     )
     assert res_fail.final_code == strong_code.strip()
     assert res_fail.mutation is not None and res_fail.mutation.killed == 1
+
+
+def test_python_executable_lines_skips_docstrings_imports_and_defs() -> None:
+    from diff2test.quality import _python_executable_lines
+
+    source = (
+        '"""Module docstring."""\n'
+        "import os\n"
+        "from pathlib import Path\n"
+        "\n"
+        "def calc(x):\n"
+        '    """Doc."""\n'
+        "    return x + 1\n"
+        "\n"
+        "class Thing:\n"
+        "    pass\n"
+    )
+    lines = _python_executable_lines(source)
+
+    assert lines == {7, 10}
+    assert _python_executable_lines("def broken(:\n") == set()
+
+
+def test_sibling_python_reads_shebang_and_handles_unusable_scripts(tmp_path: Path) -> None:
+    from diff2test.quality import _sibling_python
+
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    fake_python = bin_dir / "custom-python"
+    fake_python.write_text("", encoding="utf-8")
+
+    shebang_script = bin_dir / "pytest"
+    shebang_script.write_text(f"#!{fake_python.as_posix()} -u\n", encoding="utf-8")
+    assert _sibling_python(shebang_script) == fake_python.as_posix()
+
+    plain = bin_dir / "plain"
+    plain.write_text("no shebang here\n", encoding="utf-8")
+    assert _sibling_python(plain) is None
+
+    empty = bin_dir / "empty"
+    empty.write_text("", encoding="utf-8")
+    assert _sibling_python(empty) is None
+
+    ghost = bin_dir / "ghost"
+    ghost.write_text("#!/nonexistent/python\n", encoding="utf-8")
+    assert _sibling_python(ghost) is None
+
+
+def test_resolve_python_executable_falls_back_through_path_candidates(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    import diff2test.quality as quality
+
+    bin_dir = tmp_path / "venv" / "bin"
+    bin_dir.mkdir(parents=True)
+    fake_pytest = bin_dir / "pytest"
+    fake_python = bin_dir / "python"
+    fake_pytest.write_text("#!/bin/sh\n", encoding="utf-8")
+    fake_python.write_text("", encoding="utf-8")
+
+    # A bare pytest name resolves to the interpreter of the current environment.
+    monkeypatch.setattr(quality, "_current_env_has_pytest", lambda: True)
+    assert quality._resolve_python_executable("pytest {test_path}") == sys.executable
+
+    # A non-python, non-pytest command falls through to the environment/PATH chain.
+    monkeypatch.setattr(quality, "_current_env_has_pytest", lambda: False)
+    monkeypatch.setattr(
+        quality.shutil,
+        "which",
+        lambda name: str(fake_pytest) if name == "pytest" else None,
+    )
+    assert quality._resolve_python_executable("npm test {test_path}") == str(fake_python)
+
+    # Unbalanced quotes make split_command raise ValueError; PATH still decides.
+    seen: list[str] = []
+
+    def fake_which(name: str) -> str | None:
+        seen.append(name)
+        return "/fake/python3" if name == "python3" else None
+
+    monkeypatch.setattr(quality.shutil, "which", fake_which)
+    assert quality._resolve_python_executable('"unclosed {test_path}') == "/fake/python3"
+    assert "pytest" in seen
+
+    monkeypatch.setattr(quality.shutil, "which", lambda _name: None)
+    assert quality._resolve_python_executable(None) == sys.executable
+
+    # A pytest on PATH without a sibling interpreter falls through to python3.
+    lone_dir = tmp_path / "lone"
+    lone_dir.mkdir()
+    lone_pytest = lone_dir / "pytest"
+    lone_pytest.write_text("no shebang\n", encoding="utf-8")
+    monkeypatch.setattr(
+        quality.shutil,
+        "which",
+        lambda name: (
+            str(lone_pytest)
+            if name == "pytest"
+            else ("/fake/python3" if name == "python3" else None)
+        ),
+    )
+    assert quality._resolve_python_executable(None) == "/fake/python3"
+
+
+def test_measure_python_coverage_returns_empty_when_no_executable_changed_lines(
+    tmp_path: Path,
+) -> None:
+    src = tmp_path / "src" / "calc.py"
+    src.parent.mkdir(parents=True)
+    src.write_text(
+        '"""Doc."""\nimport os\n\n\ndef add(a, b):\n    return a + b\n',
+        encoding="utf-8",
+    )
+
+    cov = measure_python_changed_line_coverage(
+        tmp_path, "src/calc.py", Path("tests/test_x.py"), {1, 2, 5}
+    )
+
+    assert cov.changed_lines == ()
+    assert cov.executed_lines == ()
+    assert cov.coverage_ratio == 1.0
+
+
+def test_measure_python_coverage_handles_timeout_and_unreadable_payload(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    import diff2test.quality as quality
+
+    src = tmp_path / "src" / "calc.py"
+    src.parent.mkdir(parents=True)
+    src.write_text("def add(a, b):\n    return a + b\n", encoding="utf-8")
+
+    def raise_timeout(*_args, **_kwargs):
+        raise subprocess.TimeoutExpired(cmd="python", timeout=1)
+
+    monkeypatch.setattr(quality.subprocess, "run", raise_timeout)
+    cov = measure_python_changed_line_coverage(
+        tmp_path, "src/calc.py", Path("tests/test_x.py"), {2}
+    )
+    assert cov.changed_lines == (2,)
+    assert cov.executed_lines == ()
+
+    def raise_os_error(*_args, **_kwargs):
+        raise OSError("interpreter missing")
+
+    monkeypatch.setattr(quality.subprocess, "run", raise_os_error)
+    cov_os = measure_python_changed_line_coverage(
+        tmp_path, "src/calc.py", Path("tests/test_x.py"), {2}
+    )
+    assert cov_os.executed_lines == ()
+
+    def bad_loads(_raw: str):
+        raise ValueError("not json")
+
+    monkeypatch.setattr(quality.subprocess, "run", lambda *_a, **_k: None)
+    monkeypatch.setattr(quality.json, "loads", bad_loads)
+    cov_bad = measure_python_changed_line_coverage(
+        tmp_path, "src/calc.py", Path("tests/test_x.py"), {2}
+    )
+    assert cov_bad.executed_lines == ()
+
+
+def test_parse_lcov_executed_lines_skips_malformed_records() -> None:
+    lcov = "SF:lib/calc.dart\nDA:1\nDA:x,1\nDA:2,y\nDA:3,0\nDA:4,2\nend_of_record\nDA:9,1\n"
+    assert parse_lcov_executed_lines(lcov, "lib/calc.dart") == {4}
+    assert parse_lcov_executed_lines("SF:./lib/calc.dart\nDA:1,1\n", "lib/calc.dart") == {1}
+
+
+def test_parse_go_coverprofile_skips_malformed_and_unexecuted_blocks() -> None:
+    from diff2test.quality import parse_go_coverprofile_executed_lines
+
+    profile = (
+        "mode: set\n"
+        "\n"
+        "pkg/math.go:1.1,2.1 1 1\n"
+        "pkg/math.go:3.1,4.1 1 0\n"
+        "pkg/math.go:5.1 1 1\n"
+        "pkg/math.go:6.1,7.1 1 x\n"
+        "pkg/math.go:8.1,x.1 1 1\n"
+        "pkg/math.go:9.5,8.1 1 1\n"
+        "short line\n"
+        "nocolon 1 1\n"
+        "pkg/other.go:1.1,2.1 1 1\n"
+    )
+    assert parse_go_coverprofile_executed_lines(profile, "pkg/math.go") == {1, 2}
+
+
+def test_generate_python_mutants_returns_empty_for_invalid_syntax() -> None:
+    assert generate_python_mutants("def broken(:\n", {1}) == []
+
+
+def test_generate_python_mutants_covers_every_supported_mutation_kind() -> None:
+    source = (
+        "a = True and False\n"
+        "b = True or False\n"
+        "c = 0\n"
+        "d = 5\n"
+        "e = 1.5\n"
+        "f = 'x'\n"
+        "g = 7 % 2\n"
+        "h = 1 < 2\n"
+    )
+    mutants = generate_python_mutants(source, set(range(1, 9)), max_mutants=20)
+    descriptions = {desc for _, desc, _ in mutants}
+    lines = {line for line, _, _ in mutants}
+
+    assert "And -> Or" in descriptions
+    assert "Or -> And" in descriptions
+    assert "True -> False" in descriptions
+    assert "0 -> 1" in descriptions
+    assert "5 -> 6" in descriptions
+    assert "Lt -> GtE" in descriptions
+    # Floats and strings produce no mutant, and Mod has no binary-operator swap.
+    assert 5 not in lines
+    assert 6 not in lines
+    assert not any("Mod" in desc for desc in descriptions)
+
+
+def test_generate_python_mutants_respects_max_mutants_and_unparseable_trees(
+    monkeypatch,
+) -> None:
+    import diff2test.quality as quality
+
+    source = "x = 1 + 2\ny = 3 + 4\nz = 5 + 6\n"
+    assert len(generate_python_mutants(source, {1, 2, 3}, max_mutants=1)) == 1
+
+    # A chained comparison emits one mutant per operator; the cap stops it mid-node.
+    assert len(generate_python_mutants("x = 1 < 2 < 3\n", {1}, max_mutants=1)) == 1
+
+    def boom(_tree):
+        raise ValueError("cannot unparse")
+
+    monkeypatch.setattr(quality.ast, "unparse", boom)
+    assert generate_python_mutants("x = 1 + 2\n", {1}) == []
+
+
+def test_generate_dart_mutants_skips_comments_imports_and_word_boundaries() -> None:
+    source = (
+        "import 'dart:math';\n"
+        "// a comment with == inside\n"
+        "/* block */\n"
+        "bool flag = true;\n"
+        "var untrue = 1;\n"
+        "int x = 1 == 2 ? 3 : 4;\n"
+        "}\n"
+    )
+    mutants = generate_dart_mutants(source, {0, 1, 2, 3, 4, 5, 6, 7, 99}, max_mutants=10)
+
+    assert {line for line, _, _ in mutants} == {4, 6}
+    assert len(generate_dart_mutants(source, {4, 6}, max_mutants=1)) == 1
+
+
+def test_run_mutation_testing_handles_unknown_language_and_dart_mutants(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    import diff2test.quality as quality
+
+    src = tmp_path / "lib" / "calc.dart"
+    src.parent.mkdir(parents=True)
+    src.write_text(
+        "int calc(int x) {\n  if (x > 0) {\n    return x + 1;\n  }\n  return 0;\n}\n",
+        encoding="utf-8",
+    )
+    cfg = Config(framework="flutter", test_command="flutter test {test_path}")
+
+    zero = run_mutation_testing(
+        tmp_path,
+        "lib/calc.dart",
+        Path("test/calc_test.dart"),
+        {2, 3},
+        cfg,
+        language="ruby",
+    )
+    assert zero.total == 0
+    assert zero.killed == 0
+    assert zero.outcomes == ()
+
+    monkeypatch.setattr(quality, "run_tests", lambda *_a, **_k: (0, ""))
+    dart = run_mutation_testing(
+        tmp_path,
+        "lib/calc.dart",
+        Path("test/calc_test.dart"),
+        {2, 3},
+        cfg,
+        language="dart",
+    )
+    assert dart is not None
+    assert dart.total >= 1
+    assert dart.survived == dart.total
+
+
+def test_run_mutation_testing_returns_none_when_mutant_run_cannot_find_executable(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    import diff2test.quality as quality
+
+    src = tmp_path / "src" / "calc.py"
+    src.parent.mkdir(parents=True)
+    src.write_text("def sub(a: int, b: int) -> int:\n    return a - b\n", encoding="utf-8")
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_calc.py").write_text(
+        "def test_sub():\n    assert True\n", encoding="utf-8"
+    )
+
+    calls: list[int] = []
+
+    def fake_run_tests(_root: Path, _test_rel: Path, _cfg: Config) -> tuple[int, str]:
+        calls.append(1)
+        return (0, "") if len(calls) == 1 else (127, "not found")
+
+    monkeypatch.setattr(quality, "run_tests", fake_run_tests)
+
+    result = run_mutation_testing(
+        tmp_path,
+        "src/calc.py",
+        Path("tests/test_calc.py"),
+        {2},
+        Config(framework="pytest", test_command="pytest {test_path}"),
+    )
+    assert result is None
+    assert len(calls) == 2
+
+
+def test_run_mutation_testing_returns_none_when_baseline_command_raises(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    import diff2test.quality as quality
+    from diff2test.runner import RunnerError
+
+    src = tmp_path / "src" / "calc.py"
+    src.parent.mkdir(parents=True)
+    src.write_text("def sub(a: int, b: int) -> int:\n    return a - b\n", encoding="utf-8")
+
+    def boom(*_args, **_kwargs):
+        raise RunnerError("invalid test command")
+
+    monkeypatch.setattr(quality, "run_tests", boom)
+
+    result = run_mutation_testing(
+        tmp_path,
+        "src/calc.py",
+        Path("tests/test_calc.py"),
+        {2},
+        Config(framework="pytest", test_command="pytest {test_path}"),
+    )
+    assert result is None
+
+
+def test_executable_nonbrace_lines_filters_braces_comments_and_out_of_range(
+    tmp_path: Path,
+) -> None:
+    from diff2test.quality import _executable_nonbrace_lines
+
+    src = tmp_path / "lib" / "calc.dart"
+    src.parent.mkdir(parents=True)
+    src.write_text("int calc() {\n  return 1;\n}\n// done\n\n  }\n", encoding="utf-8")
+
+    lines = _executable_nonbrace_lines(tmp_path, "lib/calc.dart", {0, 1, 2, 3, 4, 5, 6, 99})
+    assert lines == (1, 2)
+
+
+def test_read_lcov_executed_lines_handles_missing_and_invalid_files(tmp_path: Path) -> None:
+    from diff2test.quality import _read_lcov_executed_lines
+
+    assert _read_lcov_executed_lines(tmp_path / "missing.info", "lib/calc.dart") is None
+
+    no_sf = tmp_path / "no_sf.info"
+    no_sf.write_text("DA:1,1\n", encoding="utf-8")
+    assert _read_lcov_executed_lines(no_sf, "lib/calc.dart") is None
+
+    good = tmp_path / "lcov.info"
+    good.write_text("SF:lib/calc.dart\nDA:2,1\nend_of_record\n", encoding="utf-8")
+    assert _read_lcov_executed_lines(good, "lib/calc.dart") == {2}
+
+
+def test_measure_dart_coverage_parses_lcov_and_cleans_up(tmp_path: Path, monkeypatch) -> None:
+    import diff2test.quality as quality
+
+    src = tmp_path / "lib" / "calc.dart"
+    src.parent.mkdir(parents=True)
+    src.write_text("int calc(int x) {\n  return x + 1;\n}\n", encoding="utf-8")
+
+    monkeypatch.setattr(quality.shutil, "which", lambda _name: None)
+
+    def fake_run(cmd, **_kwargs):
+        cov_dir = tmp_path / "coverage"
+        cov_dir.mkdir(exist_ok=True)
+        (cov_dir / "lcov.info").write_text(
+            "SF:lib/calc.dart\nDA:2,3\nend_of_record\n", encoding="utf-8"
+        )
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    monkeypatch.setattr(quality.subprocess, "run", fake_run)
+
+    cov = quality._measure_dart_changed_line_coverage(
+        tmp_path, "lib/calc.dart", Path("test/calc_test.dart"), {1, 2, 3}
+    )
+    assert cov is not None
+    assert cov.changed_lines == (1, 2)
+    assert cov.executed_lines == (2,)
+    # The coverage directory did not exist before the run, so it is removed again.
+    assert not (tmp_path / "coverage").exists()
+
+    # A pre-existing coverage directory is left in place.
+    (tmp_path / "coverage").mkdir()
+    again = quality._measure_dart_changed_line_coverage(
+        tmp_path, "lib/calc.dart", Path("test/calc_test.dart"), {2}
+    )
+    assert again is not None
+    assert (tmp_path / "coverage").is_dir()
+
+
+def test_measure_dart_coverage_returns_none_on_failure_missing_lcov_and_timeout(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    import diff2test.quality as quality
+
+    src = tmp_path / "lib" / "calc.dart"
+    src.parent.mkdir(parents=True)
+    src.write_text("int calc(int x) {\n  return x + 1;\n}\n", encoding="utf-8")
+    monkeypatch.setattr(quality.shutil, "which", lambda _name: None)
+
+    monkeypatch.setattr(
+        quality.subprocess,
+        "run",
+        lambda cmd, **_kwargs: subprocess.CompletedProcess(cmd, 1, "", ""),
+    )
+    assert (
+        quality._measure_dart_changed_line_coverage(
+            tmp_path, "lib/calc.dart", Path("test/calc_test.dart"), {2}
+        )
+        is None
+    )
+
+    monkeypatch.setattr(
+        quality.subprocess,
+        "run",
+        lambda cmd, **_kwargs: subprocess.CompletedProcess(cmd, 0, "", ""),
+    )
+    assert (
+        quality._measure_dart_changed_line_coverage(
+            tmp_path, "lib/calc.dart", Path("test/calc_test.dart"), {2}
+        )
+        is None
+    )
+
+    def raise_timeout(*_args, **_kwargs):
+        raise subprocess.TimeoutExpired(cmd="flutter", timeout=1)
+
+    monkeypatch.setattr(quality.subprocess, "run", raise_timeout)
+    assert (
+        quality._measure_dart_changed_line_coverage(
+            tmp_path, "lib/calc.dart", Path("test/calc_test.dart"), {2}
+        )
+        is None
+    )
+
+
+def test_measure_go_coverage_parses_coverprofile_and_handles_failures(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    import diff2test.quality as quality
+
+    src = tmp_path / "pkg" / "math.go"
+    src.parent.mkdir(parents=True)
+    src.write_text("package math\n\nfunc Add(a int) int {\n\treturn a + 1\n}\n", encoding="utf-8")
+    monkeypatch.setattr(quality.shutil, "which", lambda _name: None)
+
+    def fake_run(cmd, **_kwargs):
+        cov_path = Path(
+            next(arg for arg in cmd if arg.startswith("-coverprofile=")).split("=", 1)[1]
+        )
+        cov_path.write_text("mode: set\npkg/math.go:3.1,5.2 1 1\n", encoding="utf-8")
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    monkeypatch.setattr(quality.subprocess, "run", fake_run)
+
+    cov = quality._measure_go_changed_line_coverage(tmp_path, "pkg/math.go", {3, 4, 5})
+    assert cov is not None
+    assert cov.changed_lines == (3, 4)
+    assert cov.executed_lines == (3, 4)
+
+    monkeypatch.setattr(
+        quality.subprocess,
+        "run",
+        lambda cmd, **_kwargs: subprocess.CompletedProcess(cmd, 1, "", ""),
+    )
+    assert quality._measure_go_changed_line_coverage(tmp_path, "pkg/math.go", {3}) is None
+
+    def raise_timeout(*_args, **_kwargs):
+        raise subprocess.TimeoutExpired(cmd="go", timeout=1)
+
+    monkeypatch.setattr(quality.subprocess, "run", raise_timeout)
+    assert quality._measure_go_changed_line_coverage(tmp_path, "pkg/math.go", {3}) is None
+
+
+def test_measure_js_ts_coverage_supports_vitest_and_jest(tmp_path: Path, monkeypatch) -> None:
+    import diff2test.quality as quality
+
+    src = tmp_path / "src" / "calc.ts"
+    src.parent.mkdir(parents=True)
+    src.write_text("export function add(a: number) {\n  return a + 1;\n}\n", encoding="utf-8")
+    monkeypatch.setattr(quality.shutil, "which", lambda _name: None)
+
+    seen: list[list[str]] = []
+
+    def fake_run(cmd, **_kwargs):
+        seen.append(list(cmd))
+        cov_dir = tmp_path / "coverage"
+        cov_dir.mkdir(exist_ok=True)
+        (cov_dir / "lcov.info").write_text(
+            "SF:src/calc.ts\nDA:2,1\nend_of_record\n", encoding="utf-8"
+        )
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    monkeypatch.setattr(quality.subprocess, "run", fake_run)
+
+    for framework in ("vitest", "jest"):
+        cov = quality._measure_js_ts_changed_line_coverage(
+            tmp_path,
+            "src/calc.ts",
+            Path("tests/calc.test.ts"),
+            {1, 2, 3},
+            framework=framework,
+        )
+        assert cov is not None
+        assert cov.changed_lines == (1, 2)
+        assert cov.executed_lines == (2,)
+        assert framework in seen[-1]
+
+    assert (
+        quality._measure_js_ts_changed_line_coverage(
+            tmp_path,
+            "src/calc.ts",
+            Path("tests/calc.test.ts"),
+            {2},
+            framework="npm",
+        )
+        is None
+    )
+
+    monkeypatch.setattr(
+        quality.subprocess,
+        "run",
+        lambda cmd, **_kwargs: subprocess.CompletedProcess(cmd, 1, "", ""),
+    )
+    assert (
+        quality._measure_js_ts_changed_line_coverage(
+            tmp_path,
+            "src/calc.ts",
+            Path("tests/calc.test.ts"),
+            {2},
+            framework="vitest",
+        )
+        is None
+    )
+
+    def raise_timeout(*_args, **_kwargs):
+        raise subprocess.TimeoutExpired(cmd="npx", timeout=1)
+
+    monkeypatch.setattr(quality.subprocess, "run", raise_timeout)
+    assert (
+        quality._measure_js_ts_changed_line_coverage(
+            tmp_path,
+            "src/calc.ts",
+            Path("tests/calc.test.ts"),
+            {2},
+            framework="jest",
+        )
+        is None
+    )
+
+
+def test_measure_js_ts_coverage_leaves_no_coverage_dir_when_command_creates_none(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    import diff2test.quality as quality
+
+    src = tmp_path / "src" / "calc.ts"
+    src.parent.mkdir(parents=True)
+    src.write_text("export function add(a: number) {\n  return a + 1;\n}\n", encoding="utf-8")
+    monkeypatch.setattr(quality.shutil, "which", lambda _name: None)
+    monkeypatch.setattr(
+        quality.subprocess,
+        "run",
+        lambda cmd, **_kwargs: subprocess.CompletedProcess(cmd, 1, "", ""),
+    )
+
+    assert (
+        quality._measure_js_ts_changed_line_coverage(
+            tmp_path,
+            "src/calc.ts",
+            Path("tests/calc.test.ts"),
+            {2},
+            framework="vitest",
+        )
+        is None
+    )
+    assert not (tmp_path / "coverage").exists()
+
+    # A pre-existing coverage directory is preserved and the measurement still succeeds.
+    (tmp_path / "coverage").mkdir()
+    monkeypatch.setattr(
+        quality.subprocess,
+        "run",
+        lambda cmd, **_kwargs: subprocess.CompletedProcess(cmd, 0, "", ""),
+    )
+    (tmp_path / "coverage" / "lcov.info").write_text(
+        "SF:src/calc.ts\nDA:2,1\nend_of_record\n", encoding="utf-8"
+    )
+    kept = quality._measure_js_ts_changed_line_coverage(
+        tmp_path,
+        "src/calc.ts",
+        Path("tests/calc.test.ts"),
+        {2},
+        framework="vitest",
+    )
+    assert kept is not None
+    assert (tmp_path / "coverage").is_dir()
+
+
+def test_evaluate_test_quality_dispatches_per_language(tmp_path: Path, monkeypatch) -> None:
+    import diff2test.quality as quality
+    from diff2test.models import CoverageResult, FileChange, Hunk, MutationResult
+
+    hunk = Hunk(1, 1, 1, 2, added_lines=((2, "  return x + 1;"),))
+    cfg = Config(framework="flutter", test_command="flutter test {test_path}")
+
+    monkeypatch.setattr(
+        quality,
+        "_measure_dart_changed_line_coverage",
+        lambda *_a, **_k: CoverageResult(changed_lines=(2,), executed_lines=(2,)),
+    )
+    monkeypatch.setattr(
+        quality,
+        "run_mutation_testing",
+        lambda *_a, **_k: MutationResult(total=2, killed=1, survived=1),
+    )
+    dart_change = FileChange(path="lib/calc.dart", status="M", hunks=(hunk,), language="dart")
+    cov, mut = quality.evaluate_test_quality(
+        tmp_path, dart_change, Path("test/calc_test.dart"), cfg
+    )
+    assert cov is not None and cov.coverage_ratio == 1.0
+    assert mut is not None and mut.total == 2
+
+    # A zero-mutant measurement is not reported as a mutation result.
+    monkeypatch.setattr(
+        quality,
+        "run_mutation_testing",
+        lambda *_a, **_k: MutationResult(total=0, killed=0, survived=0),
+    )
+    _cov_zero, mut_zero = quality.evaluate_test_quality(
+        tmp_path, dart_change, Path("test/calc_test.dart"), cfg
+    )
+    assert mut_zero is None
+
+    monkeypatch.setattr(
+        quality,
+        "_measure_go_changed_line_coverage",
+        lambda *_a, **_k: CoverageResult(changed_lines=(3,), executed_lines=()),
+    )
+    go_change = FileChange(path="pkg/math.go", status="M", hunks=(hunk,), language="go")
+    cov_go, mut_go = quality.evaluate_test_quality(
+        tmp_path, go_change, Path("pkg/math_test.go"), cfg
+    )
+    assert cov_go is not None and cov_go.executed_lines == ()
+    assert mut_go is None
+
+    monkeypatch.setattr(
+        quality,
+        "_measure_js_ts_changed_line_coverage",
+        lambda *_a, **_k: CoverageResult(changed_lines=(2,), executed_lines=(2,)),
+    )
+    ts_change = FileChange(path="src/calc.ts", status="M", hunks=(hunk,), language="typescript")
+    js_cfg = Config(framework="vitest", test_command="npx vitest run {test_path}")
+    cov_js, mut_js = quality.evaluate_test_quality(
+        tmp_path, ts_change, Path("tests/calc.test.ts"), js_cfg
+    )
+    assert cov_js is not None and cov_js.coverage_ratio == 1.0
+    assert mut_js is None
+
+    # TypeScript with an unsupported framework measures nothing and skips mutation.
+    npm_cfg = Config(framework="npm", test_command="npm test -- {test_path}")
+    assert quality.evaluate_test_quality(
+        tmp_path, ts_change, Path("tests/calc.test.ts"), npm_cfg
+    ) == (None, None)
+
+
+def test_evaluate_test_quality_returns_none_without_changes_or_on_failure(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    import diff2test.quality as quality
+    from diff2test.models import FileChange, Hunk
+
+    cfg = Config(framework="pytest", test_command="pytest {test_path}")
+
+    empty_change = FileChange(path="src/calc.py", status="M", hunks=(), language="python")
+    assert quality.evaluate_test_quality(
+        tmp_path, empty_change, Path("tests/test_calc.py"), cfg
+    ) == (None, None)
+
+    def boom(*_args, **_kwargs):
+        raise RuntimeError("measurement exploded")
+
+    monkeypatch.setattr(quality, "measure_python_changed_line_coverage", boom)
+    py_change = FileChange(
+        path="src/calc.py",
+        status="M",
+        hunks=(Hunk(1, 1, 1, 2, added_lines=((2, "    return a - b"),)),),
+        language="python",
+    )
+    assert quality.evaluate_test_quality(tmp_path, py_change, Path("tests/test_calc.py"), cfg) == (
+        None,
+        None,
+    )
+
+
+def test_check_quality_thresholds_skips_unset_thresholds_and_missing_data() -> None:
+    from diff2test.models import CoverageResult, GenerationResult, MutationResult
+    from diff2test.quality import check_quality_thresholds
+
+    measured = GenerationResult(
+        source_path="src/a.py",
+        test_path="tests/test_a.py",
+        success=True,
+        coverage=CoverageResult(changed_lines=(2,), executed_lines=(2,)),
+        mutation=MutationResult(total=2, killed=2, survived=0),
+    )
+    assert check_quality_thresholds(measured, Config()) == []
+    assert check_quality_thresholds(measured, Config(min_changed_line_coverage=50)) == []
+    assert check_quality_thresholds(measured, Config(min_mutation_score=50)) == []
+
+    bare = GenerationResult(source_path="src/a.py", test_path="tests/test_a.py", success=True)
+    strict = Config(min_changed_line_coverage=90, min_mutation_score=90)
+    assert check_quality_thresholds(bare, strict) == []
