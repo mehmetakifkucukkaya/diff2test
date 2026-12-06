@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.7.1](https://github.com/mehmetakifkucukkaya/diff2test/compare/v0.7.0...v0.7.1) (2026-12-06)
+
+
+### Bug Fixes
+
+* **ci:** read the loop-guard actor from the event payload ([#69](https://github.com/mehmetakifkucukkaya/diff2test/issues/69)) ([f3e672f](https://github.com/mehmetakifkucukkaya/diff2test/commit/f3e672f443bf917058e8a43f20d201a6ca2f225d))
+* extract guarded symbols, paginate comments, report empty runs, and accept kotest specs ([#68](https://github.com/mehmetakifkucukkaya/diff2test/issues/68)) ([da23d32](https://github.com/mehmetakifkucukkaya/diff2test/commit/da23d32d28c876fd4df148fd7234e4ba67453967))
+* harden mutation baseline, command parsing, loop guard, and rust targets ([#66](https://github.com/mehmetakifkucukkaya/diff2test/issues/66)) ([c035225](https://github.com/mehmetakifkucukkaya/diff2test/commit/c0352258c88f53650d06922d075d7de00750c7de))
+
 ## [0.7.0](https://github.com/mehmetakifkucukkaya/diff2test/compare/v0.6.0...v0.7.0) (2026-12-06)
 
 
