@@ -3,10 +3,27 @@ name: diff2test
 on:
   pull_request:
     types: [opened, synchronize]
+    # Skip PRs that cannot produce a test: diff2test already excludes these paths from
+    # generation, so running would only post an empty "no eligible files" report comment.
+    paths-ignore:
+      - "**/*.md"
+      - "**/*.yml"
+      - "**/*.yaml"
+      - "**/*.toml"
+      - "**/*.json"
+      - "**/*.ini"
+      - "**/*.cfg"
+      - ".github/**"
+      - "docs/**"
+      - "tests/**"
 
 permissions:
   contents: read
   pull-requests: write
+
+concurrency:
+  group: diff2test-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
 
 jobs:
   generate-tests:
