@@ -13,7 +13,9 @@ jobs:
   generate-tests:
     name: Generate Unit Tests
     runs-on: ubuntu-latest
-    if: startsWith(github.head_ref, 'feat/') && github.actor != 'github-actions[bot]'
+    if: >-
+      (startsWith(github.head_ref, 'feat/') || startsWith(github.head_ref, 'fix/'))
+      && github.actor != 'github-actions[bot]'
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
