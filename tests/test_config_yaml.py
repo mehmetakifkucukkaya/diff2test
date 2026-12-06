@@ -32,7 +32,6 @@ exclude:
   - "scripts/**"
   - "docs/**"
 extra_instructions: "Use pytest fixtures."
-output_mode: comment
 """.strip(),
         encoding="utf-8",
     )
@@ -48,8 +47,19 @@ output_mode: comment
         "test_timeout_sec": 120,
         "exclude": ("scripts/**", "docs/**"),
         "extra_instructions": "Use pytest fixtures.",
-        "output_mode": "comment",
     }
+
+
+def test_load_yaml_config_warns_on_removed_output_mode(
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    (tmp_path / CONFIG_FILENAME).write_text("output_mode: comment\n", encoding="utf-8")
+    with caplog.at_level(logging.WARNING):
+        loaded = load_yaml_config(tmp_path)
+
+    assert loaded == {}
+    assert "output_mode" in caplog.text
 
 
 def test_load_yaml_config_warns_on_unknown_keys(
@@ -74,7 +84,6 @@ def test_load_yaml_config_warns_on_unknown_keys(
         "max_retries: 'three'\n",
         "exclude: 'scripts/**'\n",
         "exclude: [1, 2]\n",
-        "output_mode: invalid\n",
         "profile: 123\n",
     ],
 )

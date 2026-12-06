@@ -17,7 +17,6 @@ from diff2test.models import Config
 logger = logging.getLogger(__name__)
 
 CONFIG_FILENAME = ".diff2test.yml"
-VALID_OUTPUT_MODES = frozenset({"local", "commit", "comment"})
 
 DEFAULT_EXCLUDES: tuple[str, ...] = (
     # Lockfiles
@@ -301,13 +300,6 @@ def _validate_config_values(raw: dict[str, Any], *, source: str) -> dict[str, An
             ):
                 raise ConfigError(f"Config 'exclude' in {source} must be a list of strings.")
             validated[key] = tuple(value)
-        elif key == "output_mode":
-            if not isinstance(value, str) or value not in VALID_OUTPUT_MODES:
-                allowed = ", ".join(sorted(VALID_OUTPUT_MODES))
-                raise ConfigError(
-                    f"Config 'output_mode' must be one of ({allowed}), got {value!r}."
-                )
-            validated[key] = value
         elif key in _STRING_FIELDS:
             if not isinstance(value, str):
                 raise ConfigError(
@@ -352,7 +344,6 @@ _ENV_MAP: tuple[tuple[str, str], ...] = (
     ("DIFF2TEST_TEST_TIMEOUT_SEC", "test_timeout_sec"),
     ("DIFF2TEST_EXCLUDE", "exclude"),
     ("DIFF2TEST_EXTRA_INSTRUCTIONS", "extra_instructions"),
-    ("DIFF2TEST_OUTPUT_MODE", "output_mode"),
     ("DIFF2TEST_QUALITY_CHECK", "quality_check"),
     ("DIFF2TEST_MIN_CHANGED_LINE_COVERAGE", "min_changed_line_coverage"),
     ("DIFF2TEST_MIN_MUTATION_SCORE", "min_mutation_score"),
