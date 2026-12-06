@@ -19,7 +19,7 @@
 | `test_command` | `string \| null` | Auto-detected | Command template with `{test_path}` and `{test_stem}` placeholders (e.g., `pytest {test_path} -q`, `mvn test -Dtest={test_stem}`). Quotes are honoured and stripped; backslashes stay literal, so Windows paths such as `C:\proj\.venv\Scripts\pytest.exe` work, but POSIX backslash escaping (`\ `, `\"`) does not — quote the argument instead. |
 | `framework` | `string \| null` | Auto-detected | Test framework (`pytest`, `flutter`, `vitest`, `jest`, `npm`, `go`, `cargo`, `phpunit`, `pest`, `maven`, `gradle`). |
 | `profile` | `string` | `auto` | Profile name (`auto` selects based on framework; set `generic` explicitly to force `generic`). |
-| `provider` | `string` | `github` | LLM provider (`github`, `openai`, `anthropic`, `gemini`, `deepseek`, `groq`, `openrouter`, `mistral`, `ollama`, `lmstudio`, `litellm`, `openai-compatible`). |
+| `provider` | `string` | `github` (retired) | LLM provider (`openai`, `anthropic`, `gemini`, `deepseek`, `groq`, `openrouter`, `mistral`, `ollama`, `lmstudio`, `litellm`, `openai-compatible`). The former `github` provider (GitHub Models) was retired on 2026-07-30 and now fails fast with guidance to pick a BYOK provider, so set this explicitly. |
 | `model` | `string \| null` | Provider default | Model identifier (e.g., `openai/gpt-4o-mini`, `deepseek-chat`, `qwen2.5-coder:14b`). |
 | `fallback_provider` | `string \| null` | `null` | Optional secondary provider used when the primary provider hits rate limits (429). |
 | `fallback_model` | `string \| null` | `null` | Optional secondary model used on rate-limit fallback (defaults to fallback provider's default). |
@@ -49,10 +49,10 @@ When `test_command` contains neither placeholder — for example the auto-detect
 | Input | Default | Description |
 |---|---|---|
 | `mode` | `comment` | Result publishing mode: `comment` or `commit`. |
-| `provider` | `""` | LLM provider (falls back to `.diff2test.yml` or `github`). |
+| `provider` | `""` | LLM provider (falls back to `.diff2test.yml`; the implicit `github` default is retired). |
 | `model` | `""` | Optional LLM model override. |
-| `api-key` | `""` | Optional BYOK API key (`DIFF2TEST_API_KEY`). |
-| `github-token` | `${{ github.token }}` | GitHub token for GitHub Models and PR comments/commits. |
+| `api-key` | `""` | BYOK API key for the selected provider (required: GitHub Models was retired on 2026-07-30). |
+| `github-token` | `${{ github.token }}` | GitHub token for PR comments and commits. |
 | `test-command` | `""` | Optional test command overriding auto-detection. |
 | `max-files` | `""` | Max files per run (falls back to `.diff2test.yml` or `5`). |
 | `max-retries` | `""` | Max retries per file (falls back to `.diff2test.yml` or `3`). |
@@ -75,17 +75,21 @@ When `test_command` contains neither placeholder — for example the auto-detect
 ## Environment Variables
 
 - **Config overrides:** `DIFF2TEST_TEST_COMMAND`, `DIFF2TEST_FRAMEWORK`, `DIFF2TEST_PROFILE`, `DIFF2TEST_PROVIDER`, `DIFF2TEST_MODEL`, `DIFF2TEST_FALLBACK_PROVIDER`, `DIFF2TEST_FALLBACK_MODEL`, `DIFF2TEST_BASE_REF`, `DIFF2TEST_MAX_FILES`, `DIFF2TEST_MAX_DIFF_LINES`, `DIFF2TEST_MAX_RETRIES`, `DIFF2TEST_TEST_TIMEOUT_SEC`, `DIFF2TEST_EXCLUDE` (comma-separated), `DIFF2TEST_EXTRA_INSTRUCTIONS`, `DIFF2TEST_QUALITY_CHECK`, `DIFF2TEST_MIN_CHANGED_LINE_COVERAGE`, `DIFF2TEST_MIN_MUTATION_SCORE`.
-- **Credentials & endpoints:** `GITHUB_TOKEN` (GitHub Models), `DIFF2TEST_API_KEY` (generic BYOK override), `DIFF2TEST_BASE_URL` (for `openai-compatible`), `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GROQ_API_KEY`, `DEEPSEEK_API_KEY`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, `MISTRAL_API_KEY`.
+- **Credentials & endpoints:** `DIFF2TEST_API_KEY` (generic BYOK override), `DIFF2TEST_BASE_URL` (for `openai-compatible`), `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GROQ_API_KEY`, `DEEPSEEK_API_KEY`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, `MISTRAL_API_KEY`. `GITHUB_TOKEN` is used for PR comments and commits, not for inference.
 
 ---
 
 ## Provider Examples
 
-### GitHub Models (Default)
+### GitHub Models (Retired)
+
+GitHub retired GitHub Models on **2026-07-30** — the playground, model catalog, inference API, and BYOK are gone for every customer, and `models.github.ai` answers requests with a plain-text `OK` instead of a completion. `provider: github` therefore fails immediately with a message pointing at a BYOK provider; `models: read` in a workflow is no longer needed.
+
+### OpenAI (BYOK)
 
 ```yaml
-provider: github
-model: openai/gpt-4o-mini
+provider: openai
+model: gpt-4o-mini
 ```
 
 ### OpenAI / Anthropic / DeepSeek / Groq / Gemini / OpenRouter / Mistral

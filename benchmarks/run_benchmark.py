@@ -337,8 +337,8 @@ def _flutter_changed_line_coverage(
 
 def run_benchmark(
     *,
-    provider: str = "github",
-    model: str = "openai/gpt-4o-mini",
+    provider: str = "openai",
+    model: str = "gpt-4o-mini",
     case_filter: str | None = None,
 ) -> dict[str, object]:
     cases = _build_cases()
@@ -448,11 +448,11 @@ def run_benchmark(
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Run live Python & Flutter PR benchmark.")
-    parser.add_argument("--provider", default="github", help="LLM provider (default: github)")
+    parser.add_argument("--provider", default="openai", help="LLM provider (default: openai)")
     parser.add_argument(
         "--model",
-        default="openai/gpt-4o-mini",
-        help="Model identifier (default: openai/gpt-4o-mini)",
+        default="gpt-4o-mini",
+        help="Model identifier (default: gpt-4o-mini)",
     )
     parser.add_argument(
         "--case",

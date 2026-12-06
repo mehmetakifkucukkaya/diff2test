@@ -1,7 +1,8 @@
 # diff2test self-testing configuration
+# GitHub Models was retired on 2026-07-30, so a BYOK provider is required (OPENAI_API_KEY).
 test_command: "python -m pytest {test_path} -q"
 profile: generic
-provider: github
+provider: openai
 base_ref: origin/main
 max_files: 5
 max_diff_lines: 500

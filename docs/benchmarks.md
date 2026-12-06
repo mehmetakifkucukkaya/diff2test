@@ -30,11 +30,11 @@ Passing `pytest` or `flutter test` alone does not guarantee that a generated tes
 ## Reproducing Locally
 
 ```bash
-# Default: GitHub Models (free with GITHUB_TOKEN)
-export GITHUB_TOKEN="$(gh auth token)"
-python benchmarks/run_benchmark.py --provider github --model openai/gpt-4o-mini
+# Default: OpenAI (BYOK; GitHub Models was retired on 2026-07-30)
+export OPENAI_API_KEY="sk-..."
+python benchmarks/run_benchmark.py --provider openai --model gpt-4o-mini
 
-# Or with any BYOK / local provider (e.g., OpenAI, DeepSeek, Anthropic, Ollama)
+# Or with any other BYOK / local provider (e.g., DeepSeek, Anthropic, Ollama)
 export DEEPSEEK_API_KEY="sk-..."
 python benchmarks/run_benchmark.py --provider deepseek --model deepseek-chat
 ```
