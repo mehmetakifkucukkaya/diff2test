@@ -33,6 +33,45 @@ def test_extract_python_syntax_error_returns_empty_tuple() -> None:
     assert extract_changed_symbols("def broken(:\n  pass\n", {1, 2}, "python") == ()
 
 
+def test_extract_python_symbols_inside_try_if_with_and_match() -> None:
+    code = """
+try:
+    def guarded_fn(x: int) -> int:
+        return x + 1
+except ImportError:
+    def fallback_fn(x: int) -> int:
+        return x
+
+
+if True:
+    class LazyService:
+        def handle(self, x: int) -> int:
+            return x
+
+
+with open("f") as fh:
+    def scoped_fn() -> str:
+        return fh.read()
+""".lstrip()
+
+    assert extract_changed_symbols(code, {3}, "python") == ("guarded_fn",)
+    assert extract_changed_symbols(code, {6}, "python") == ("fallback_fn",)
+    assert extract_changed_symbols(code, {12}, "python") == ("LazyService.handle",)
+    assert extract_changed_symbols(code, {17}, "python") == ("scoped_fn",)
+
+
+def test_extract_python_symbols_inside_nested_function() -> None:
+    code = """
+def outer(x: int) -> int:
+    def inner(y: int) -> int:
+        return y * 2
+
+    return inner(x)
+""".lstrip()
+
+    assert extract_changed_symbols(code, {3}, "python") == ("outer", "inner")
+
+
 def test_extract_non_python_symbols() -> None:
     go_code = "package main\n\nfunc (s *Srv) Handle(x int) int {\n\treturn x\n}\n"
     assert extract_changed_symbols(go_code, {4}, "go") == ("Handle",)
