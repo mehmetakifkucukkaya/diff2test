@@ -5,7 +5,6 @@ import copy
 import json
 import logging
 import re
-import shlex
 import shutil
 import subprocess
 import sys
@@ -20,7 +19,7 @@ from diff2test.models import (
     MutantOutcome,
     MutationResult,
 )
-from diff2test.runner import run_tests
+from diff2test.runner import RunnerError, run_tests, split_command
 
 logger = logging.getLogger(__name__)
 
@@ -113,7 +112,7 @@ def _resolve_python_executable(test_command: str | None) -> str:
     """Resolve the target project's Python interpreter from ``test_command`` or PATH."""
     if test_command:
         try:
-            parts = shlex.split(test_command, posix=True)
+            parts = split_command(test_command)
         except ValueError:
             parts = []
         if parts:
@@ -391,6 +390,17 @@ def generate_dart_mutants(
     return mutants[:max_mutants]
 
 
+def _clear_bytecode_caches(root: Path) -> None:
+    """Delete cached bytecode under ``root`` so mutants cannot be masked by stale ``.pyc`` files.
+
+    Python validates a ``.pyc`` against the source size and mtime truncated to whole seconds,
+    so a mutant written within the same second with an identical length (for example
+    ``Sub -> Add``) can be served from bytecode produced by the previous run and survive.
+    """
+    for cache_dir in list(root.rglob("__pycache__")):
+        shutil.rmtree(cache_dir, ignore_errors=True)
+
+
 def run_mutation_testing(
     repo_root: Path,
     source_rel_path: str,
@@ -400,8 +410,14 @@ def run_mutation_testing(
     *,
     language: str = "python",
     max_mutants: int = 10,
-) -> MutationResult:
-    """Run ``cfg.test_command`` against isolated source mutants on ``changed_lines``."""
+) -> MutationResult | None:
+    """Run ``cfg.test_command`` against isolated source mutants on ``changed_lines``.
+
+    Returns ``None`` when the mutation score could not be measured: the test command
+    failed to run, or the unmutated baseline already fails inside the isolated copy.
+    A non-zero baseline would otherwise mark every mutant as killed and report a
+    bogus 100% score.
+    """
     abs_source = repo_root / source_rel_path
     original_source = abs_source.read_text(encoding="utf-8", errors="replace")
 
@@ -424,9 +440,37 @@ def run_mutation_testing(
             ignore=shutil.ignore_patterns(".git", ".venv", "__pycache__", ".pytest_cache"),
         )
         temp_source = temp_root / source_rel_path
+
+        try:
+            _clear_bytecode_caches(temp_root)
+            baseline_code, _ = run_tests(temp_root, test_rel_path, cfg)
+        except RunnerError as exc:
+            logger.warning(
+                "Mutation testing not measured for %s: test command could not run (%s).",
+                source_rel_path,
+                exc,
+            )
+            return None
+        if baseline_code != 0:
+            logger.warning(
+                "Mutation testing not measured for %s: baseline test run failed in the isolated "
+                "copy (exit %d); every mutant would be reported as killed.",
+                source_rel_path,
+                baseline_code,
+            )
+            return None
+
         for lineno, desc, mutated_code in mutants:
             temp_source.write_text(mutated_code, encoding="utf-8", newline="\n")
+            _clear_bytecode_caches(temp_root)
             exit_code, _ = run_tests(temp_root, test_rel_path, cfg)
+            if exit_code == 127:
+                logger.warning(
+                    "Mutation testing not measured for %s: test executable not found while "
+                    "running mutants.",
+                    source_rel_path,
+                )
+                return None
             outcomes.append(MutantOutcome(line=lineno, description=desc, killed=(exit_code != 0)))
         temp_source.write_text(original_source, encoding="utf-8", newline="\n")
 
@@ -664,7 +708,7 @@ def evaluate_test_quality(
                 language=change.language,
                 max_mutants=max_mutants,
             )
-            if mut.total > 0:
+            if mut is not None and mut.total > 0:
                 mutation = mut
     except Exception as exc:
         logger.warning("Quality evaluation skipped for %s: %s", change.path, exc)

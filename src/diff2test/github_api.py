@@ -45,6 +45,33 @@ def get_head_commit_message(repo_root: Path, ref: str = "HEAD") -> str:
     return _run_git_cmd(repo_root, ["log", "-1", "--format=%B", ref])
 
 
+def _read_guard_commit_message(repo_root: Path, *, head_sha: str | None, head_ref: str) -> str:
+    """Read the commit message the loop guard must inspect.
+
+    ``head_sha`` (the pull request head commit) is preferred: on ``pull_request`` events
+    the default checkout leaves ``HEAD`` on the synthetic ``refs/pull/<n>/merge`` commit,
+    whose message never carries the trailer diff2test pushed to the PR branch. Falls back
+    to ``head_ref`` when the head commit is not available locally (e.g. a shallow clone),
+    and returns an empty string when neither can be read.
+    """
+    sha = (head_sha or "").strip()
+    if sha:
+        try:
+            return get_head_commit_message(repo_root, sha)
+        except GitHubAPIError as exc:
+            logger.warning(
+                "Could not read PR head commit %s for loop guard (%s); falling back to %s.",
+                sha,
+                exc,
+                head_ref,
+            )
+    try:
+        return get_head_commit_message(repo_root, head_ref)
+    except GitHubAPIError as exc:
+        logger.warning("Could not inspect head commit message for loop guard: %s", exc)
+        return ""
+
+
 def should_skip(
     *,
     actor: str | None = None,
@@ -53,6 +80,7 @@ def should_skip(
     head_commit_message: str | None = None,
     repo_root: Path | None = None,
     head_ref: str = "HEAD",
+    head_sha: str | None = None,
 ) -> tuple[bool, str]:
     """Return ``(True, reason)`` if the current CI run should be skipped to prevent loops."""
     env = os.environ if environ is None else environ
@@ -62,11 +90,7 @@ def should_skip(
 
     message = head_commit_message
     if message is None and repo_root is not None:
-        try:
-            message = get_head_commit_message(repo_root, head_ref)
-        except GitHubAPIError as exc:
-            logger.warning("Could not inspect head commit message for loop guard: %s", exc)
-            message = ""
+        message = _read_guard_commit_message(repo_root, head_sha=head_sha, head_ref=head_ref)
 
     if message and is_generated_commit_message(message):
         return (True, f"Skipped: head commit contains '{GENERATED_BY_TRAILER}' trailer.")

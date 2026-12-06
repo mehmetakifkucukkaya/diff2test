@@ -334,7 +334,7 @@ def ci(
 
     report_p = Path(report_path)
     resolved_report = report_p if report_p.is_absolute() else (repo_root / report_p)
-    skipped, reason = should_skip(actor=pr.actor, repo_root=repo_root)
+    skipped, reason = should_skip(actor=pr.actor, repo_root=repo_root, head_sha=pr.head_sha)
     if skipped:
         typer.echo(reason)
         _write_github_output(

@@ -11,6 +11,7 @@ from diff2test.quality import (
     parse_lcov_executed_lines,
     run_mutation_testing,
 )
+from diff2test.runner import split_command
 
 
 def test_generate_python_and_dart_mutants_target_changed_lines() -> None:
@@ -132,6 +133,93 @@ def test_run_mutation_testing_kills_with_strong_test_and_survives_with_weak_test
     assert res_weak.mutation_score == 0.0
 
 
+def test_run_mutation_testing_returns_none_when_test_command_cannot_run(tmp_path: Path) -> None:
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "__init__.py").write_text("", encoding="utf-8")
+    (tmp_path / "src" / "calc.py").write_text(
+        "def discount(price: int) -> int:\n"
+        "    if price >= 100:\n"
+        "        return price - 10\n"
+        "    return price\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_discount.py").write_text(
+        "from src.calc import discount\n\ndef test_discount():\n    assert discount(100) == 90\n",
+        encoding="utf-8",
+    )
+
+    cfg = Config(framework="pytest", test_command=".venv/bin/pytest {test_path}")
+    result = run_mutation_testing(
+        tmp_path,
+        "src/calc.py",
+        Path("tests/test_discount.py"),
+        {2, 3},
+        cfg,
+        language="python",
+        max_mutants=6,
+    )
+    assert result is None
+
+
+def test_run_mutation_testing_returns_none_when_baseline_fails(tmp_path: Path) -> None:
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "__init__.py").write_text("", encoding="utf-8")
+    (tmp_path / "src" / "calc.py").write_text(
+        "def discount(price: int) -> int:\n"
+        "    if price >= 100:\n"
+        "        return price - 10\n"
+        "    return price\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "tests").mkdir()
+    # Already failing against the unmutated source: every mutant would look "killed".
+    (tmp_path / "tests" / "test_broken.py").write_text(
+        "from src.calc import discount\n\ndef test_discount():\n    assert discount(100) == 999\n",
+        encoding="utf-8",
+    )
+
+    py_cmd = f'"{Path(sys.executable).as_posix()}" -m pytest {{test_path}} -q'
+    cfg = Config(framework="pytest", test_command=py_cmd)
+    result = run_mutation_testing(
+        tmp_path,
+        "src/calc.py",
+        Path("tests/test_broken.py"),
+        {2, 3},
+        cfg,
+        language="python",
+        max_mutants=6,
+    )
+    assert result is None
+
+
+def test_evaluate_test_quality_reports_no_mutation_when_not_measured(tmp_path: Path) -> None:
+    from diff2test.models import FileChange, Hunk
+    from diff2test.quality import evaluate_test_quality
+
+    src = tmp_path / "src" / "calc.py"
+    src.parent.mkdir(parents=True)
+    src.write_text("def sub(a: int, b: int) -> int:\n    return a - b\n", encoding="utf-8")
+    tests_dir = tmp_path / "tests"
+    tests_dir.mkdir()
+    (tests_dir / "test_calc.py").write_text(
+        "from src.calc import sub\n\ndef test_sub():\n    assert sub(5, 2) == 3\n",
+        encoding="utf-8",
+    )
+
+    change = FileChange(
+        path="src/calc.py",
+        status="M",
+        hunks=(Hunk(1, 1, 1, 2, added_lines=((2, "    return a - b"),)),),
+        language="python",
+    )
+    cfg = Config(
+        framework="pytest", test_command=".venv/bin/pytest {test_path}", quality_check=True
+    )
+    _cov, mut = evaluate_test_quality(tmp_path, change, Path("tests/test_calc.py"), cfg)
+    assert mut is None
+
+
 def test_evaluate_test_quality_returns_coverage_and_mutation(tmp_path: Path) -> None:
     from diff2test.models import FileChange, Hunk
     from diff2test.quality import evaluate_test_quality
@@ -183,6 +271,68 @@ def test_resolve_python_executable_prefers_test_command_interpreter(tmp_path: Pa
     assert _resolve_python_executable(f'"{fake_pytest.as_posix()}" {{test_path}}') == str(
         fake_python
     )
+
+    # Windows-style paths must survive command splitting (backslash is not an escape char).
+    win_py = r"C:\proj\.venv\Scripts\python.exe"
+    assert split_command(rf"{win_py} -m pytest {{test_path}}") == [
+        win_py,
+        "-m",
+        "pytest",
+        "{test_path}",
+    ]
+    if sys.platform == "win32":
+        assert _resolve_python_executable(rf"{win_py} -m pytest {{test_path}}") == win_py
+
+
+def test_clear_bytecode_caches_removes_nested_pycache_dirs(tmp_path: Path) -> None:
+    from diff2test.quality import _clear_bytecode_caches
+
+    for relative in ("src/__pycache__", "tests/nested/__pycache__"):
+        cache_dir = tmp_path / relative
+        cache_dir.mkdir(parents=True)
+        (cache_dir / "calc.cpython-312.pyc").write_bytes(b"stale")
+
+    _clear_bytecode_caches(tmp_path)
+
+    assert list(tmp_path.rglob("__pycache__")) == []
+
+
+def test_run_mutation_testing_starts_every_run_without_bytecode_cache(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    from diff2test.quality import run_mutation_testing
+
+    src = tmp_path / "src" / "calc.py"
+    src.parent.mkdir(parents=True)
+    src.write_text("def sub(a: int, b: int) -> int:\n    return a - b\n", encoding="utf-8")
+    tests_dir = tmp_path / "tests"
+    tests_dir.mkdir()
+    (tests_dir / "test_calc.py").write_text("def test_sub():\n    assert True\n", encoding="utf-8")
+
+    cache_seen: list[bool] = []
+
+    def fake_run_tests(root: Path, test_rel_path: Path, cfg: Config) -> tuple[int, str]:
+        cache_seen.append(any(root.rglob("__pycache__")))
+        stale = root / "src" / "__pycache__"
+        stale.mkdir(parents=True, exist_ok=True)
+        (stale / "calc.cpython-312.pyc").write_bytes(b"stale")
+        return 0, ""
+
+    monkeypatch.setattr("diff2test.quality.run_tests", fake_run_tests)
+
+    result = run_mutation_testing(
+        tmp_path,
+        "src/calc.py",
+        Path("tests/test_calc.py"),
+        {2},
+        Config(framework="pytest", test_command="pytest {test_path}"),
+    )
+
+    assert result is not None
+    assert result.total >= 1
+    assert len(cache_seen) >= 2
+    assert cache_seen == [False] * len(cache_seen)
 
 
 def test_measure_python_coverage_uses_test_command_interpreter(

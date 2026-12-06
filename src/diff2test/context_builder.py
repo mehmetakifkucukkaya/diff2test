@@ -126,10 +126,9 @@ def _base_test_parts(
         )
         return test_parent, stem, f".test{ext or '.ts'}"
     if lang == "rust":
-        test_parent = (
-            PurePosixPath("tests") / parent if str(parent) != "." else PurePosixPath("tests")
-        )
-        return test_parent, stem, "_test.rs"
+        # Cargo only compiles tests/*.rs (plus tests/*/main.rs); nested files are ignored,
+        # so keep targets flat under tests/ and rely on the collision suffix for same stems.
+        return PurePosixPath("tests"), stem, "_test.rs"
     if lang == "php":
         test_parent = (
             PurePosixPath("tests") / parent if str(parent) != "." else PurePosixPath("tests")
@@ -170,6 +169,9 @@ def _resolve_profile_dir(
     lang = change.language or ("" if profile.language == "generic" else profile.language)
     rel = _strip_source_root(change.path.replace("\\", "/"), lang)
     base_dir = PurePosixPath(norm_dir.strip("/"))
+    if lang == "rust":
+        # Cargo ignores tests/<subdir>/*.rs, so do not mirror the source path below base_dir.
+        return base_dir
     return base_dir / rel.parent if str(rel.parent) != "." else base_dir
 
 

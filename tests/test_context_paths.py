@@ -66,6 +66,37 @@ def test_resolve_test_path_languages(tmp_path: Path) -> None:
     )
 
 
+def test_resolve_test_path_rust_stays_flat_for_cargo(tmp_path: Path) -> None:
+    from diff2test.profiles import load_profile
+
+    # Cargo compiles tests/*.rs only; nested targets would never run.
+    assert (
+        resolve_test_path(tmp_path, _change("src/foo/bar.rs", "rust"), "cargo").as_posix()
+        == "tests/bar_test.rs"
+    )
+    assert (
+        resolve_test_path(
+            tmp_path,
+            _change("src/foo/bar.rs", "rust"),
+            "cargo",
+            profile=load_profile("rust-cargo"),
+        ).as_posix()
+        == "tests/bar_test.rs"
+    )
+    assert (
+        resolve_test_path(tmp_path, _change("src/a.rs", "rust"), "cargo").as_posix()
+        == "tests/a_test.rs"
+    )
+
+    existing = tmp_path / "tests" / "bar_test.rs"
+    existing.parent.mkdir(parents=True)
+    existing.write_text("// existing", encoding="utf-8")
+    assert (
+        resolve_test_path(tmp_path, _change("src/foo/bar.rs", "rust"), "cargo").as_posix()
+        == "tests/bar_diff2test_test.rs"
+    )
+
+
 def test_resolve_test_path_avoids_existing_collisions(tmp_path: Path) -> None:
     existing = tmp_path / "tests" / "foo" / "test_bar.py"
     existing.parent.mkdir(parents=True)

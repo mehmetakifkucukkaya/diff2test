@@ -1,6 +1,7 @@
 """End-to-end test generation pipeline shared by CLI and GitHub Actions."""
 
 import logging
+from collections.abc import Callable
 from pathlib import Path
 
 from diff2test.context_builder import build_context, build_mutation_strengthening_prompt
@@ -9,6 +10,7 @@ from diff2test.llm_client import LLMClient, create_client, extract_code
 from diff2test.models import (
     JVM_FRAMEWORKS,
     JVM_LANGUAGES,
+    Attempt,
     Config,
     FileChange,
     GenerationResult,
@@ -58,6 +60,52 @@ def collect_changes(
         )
     filtered = filter_changes(family_filtered, cfg)
     return enrich_with_symbols(repo_root, filtered)
+
+
+def _command_ignores_test_path(cfg: Config) -> bool:
+    """Return True when the test command cannot isolate a single generated test file.
+
+    Commands such as ``go test ./...`` or ``cargo test`` always run the whole suite, so a
+    pre-existing failure would mark every generated test as failing. Commands that select a
+    single test through ``{test_path}`` or ``{test_stem}`` are considered isolating.
+    """
+    if not cfg.test_command:
+        return False
+    return "{test_path}" not in cfg.test_command and "{test_stem}" not in cfg.test_command
+
+
+def _baseline_failure_results(
+    repo_root: Path,
+    changes: list[FileChange],
+    cfg: Config,
+    profile_for: Callable[[FileChange], Profile],
+    exit_code: int,
+    output: str,
+) -> list[GenerationResult]:
+    """Build failed results explaining that the suite was already red before generation."""
+    detail = (
+        f"Test command '{cfg.test_command}' ignores {{test_path}}/{{test_stem}} and already fails "
+        f"(exit {exit_code}) before any generated test is written."
+    )
+    results: list[GenerationResult] = []
+    for change in changes:
+        ctx = build_context(repo_root, change, cfg, profile=profile_for(change))
+        results.append(
+            GenerationResult(
+                source_path=change.path,
+                test_path=ctx.target_test_path,
+                success=False,
+                attempts=[
+                    Attempt(
+                        number=1,
+                        test_code="",
+                        exit_code=exit_code,
+                        output=f"{output}\n\n{detail}" if output else detail,
+                    )
+                ],
+            )
+        )
+    return results
 
 
 def _strengthen_surviving_mutants(
@@ -171,6 +219,22 @@ def run_pipeline(
                 )
             )
         return dry_results
+
+    if _command_ignores_test_path(cfg):
+        baseline_code, baseline_out = run_tests(repo_root, None, cfg)
+        if baseline_code != 0:
+            logger.warning(
+                "Test command %r cannot isolate a single test file and already fails "
+                "(exit %d); skipping generation for %d file(s).",
+                cfg.test_command,
+                baseline_code,
+                len(changes),
+            )
+            results = _baseline_failure_results(
+                repo_root, changes, cfg, profile_for, baseline_code, baseline_out
+            )
+            write_report(repo_root, results, report_path=report_path)
+            return results
 
     llm = client if client is not None else create_client(cfg)
     results: list[GenerationResult] = []
