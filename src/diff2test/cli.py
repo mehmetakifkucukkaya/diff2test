@@ -21,6 +21,7 @@ from diff2test.github_api import (
     should_skip,
 )
 from diff2test.llm_client import LLMError
+from diff2test.models import JVM_LANGUAGES
 from diff2test.pipeline import collect_changes, run_pipeline
 from diff2test.profiles import ProfileError, select_profile
 from diff2test.runner import RunnerError, serialize_results
@@ -161,7 +162,7 @@ def detect(
             profile = cfg.profile
         else:
             profile_language = next(
-                (change.language for change in changes if change.language in {"java", "kotlin"}),
+                (change.language for change in changes if change.language in JVM_LANGUAGES),
                 changes[0].language if changes else None,
             )
             profile = select_profile(

@@ -1,8 +1,11 @@
 """Unit tests for the shared pipeline orchestrator."""
 
+import logging
 import subprocess
 import sys
 from pathlib import Path
+
+import pytest
 
 from diff2test.models import Config
 from diff2test.pipeline import collect_changes, run_pipeline
@@ -139,6 +142,47 @@ def test_collect_changes_does_not_filter_without_framework(tmp_path: Path) -> No
     assert [change.path for change in changes] == ["src/main/java/com/example/Calc.java"]
 
 
+def test_collect_changes_applies_language_family_before_max_files(tmp_path: Path) -> None:
+    repo = _setup_jvm_repo(tmp_path)
+    for index in range(6):
+        ts_file = repo / "src" / "main" / "typescript" / f"app{index}.ts"
+        ts_file.parent.mkdir(parents=True, exist_ok=True)
+        ts_file.write_text(
+            "export const x = 1;\n" + "".join(f"export const y{i} = {i};\n" for i in range(40)),
+            encoding="utf-8",
+        )
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-m", "add ts")
+
+    cfg = Config(
+        base_ref="main",
+        framework="maven",
+        test_command="mvn test -Dtest={test_stem}",
+        max_files=5,
+    )
+    changes = collect_changes(repo, cfg)
+    assert [change.path for change in changes] == ["src/main/java/com/example/Calc.java"]
+
+
+def test_collect_changes_logs_dropped_language_family_files(
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    repo = _setup_jvm_repo(tmp_path)
+    ts_file = repo / "src" / "main" / "typescript" / "app.ts"
+    ts_file.parent.mkdir(parents=True)
+    ts_file.write_text("export const x = 1;\n", encoding="utf-8")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-m", "add ts")
+
+    cfg = Config(base_ref="main", framework="maven", test_command="mvn test -Dtest={test_stem}")
+    with caplog.at_level(logging.INFO, logger="diff2test.pipeline"):
+        collect_changes(repo, cfg)
+
+    assert "src/main/typescript/app.ts" in caplog.text
+    assert "maven" in caplog.text
+
+
 def test_run_pipeline_selects_profile_per_jvm_language(tmp_path: Path) -> None:
     repo = _setup_jvm_repo(tmp_path, java=True, kotlin=True)
     cfg = Config(base_ref="main", framework="maven", test_command="mvn test -Dtest={test_stem}")
@@ -155,3 +199,22 @@ def test_run_pipeline_selects_profile_per_jvm_language(tmp_path: Path) -> None:
     assert (
         targets["src/main/kotlin/com/example/Calc.kt"] == "src/test/kotlin/com/example/CalcTest.kt"
     )
+
+
+def test_run_pipeline_warns_when_explicit_jvm_profile_language_mismatches(
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    repo = _setup_jvm_repo(tmp_path, java=False, kotlin=True)
+    cfg = Config(
+        base_ref="main",
+        framework="maven",
+        test_command="mvn test -Dtest={test_stem}",
+        profile="java-junit5",
+    )
+    with caplog.at_level(logging.WARNING, logger="diff2test.pipeline"):
+        results = run_pipeline(repo, cfg, client=FakeLLMClient([]), dry_run=True)
+
+    assert [result.source_path for result in results] == ["src/main/kotlin/com/example/Calc.kt"]
+    assert "java-junit5" in caplog.text
+    assert "src/main/kotlin/com/example/Calc.kt" in caplog.text

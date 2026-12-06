@@ -182,7 +182,7 @@ def test_java_and_kotlin_junit5_builtin_profiles() -> None:
     assert java_profile.test_dir == "src/test/java"
     assert java_profile.test_file_pattern.format(stem="Calc") == "CalcTest.java"
     assert java_profile.example_globs == ("src/test/java/**/*Test.java",)
-    assert {"@Disabled", "assertTrue(true)"} <= set(java_profile.forbidden_patterns)
+    assert {"@Disabled", "@Ignore", "assertTrue(true)"} <= set(java_profile.forbidden_patterns)
 
     assert select_profile("gradle") == java_profile
     assert select_profile("maven", language="java") == java_profile
@@ -195,7 +195,7 @@ def test_java_and_kotlin_junit5_builtin_profiles() -> None:
     assert kotlin_profile.test_dir == "src/test/kotlin"
     assert kotlin_profile.test_file_pattern.format(stem="Calc") == "CalcTest.kt"
     assert kotlin_profile.example_globs == ("src/test/kotlin/**/*Test.kt",)
-    assert {"@Disabled", "assertTrue(true)"} <= set(kotlin_profile.forbidden_patterns)
+    assert {"@Disabled", "@Ignore", "assertTrue(true)"} <= set(kotlin_profile.forbidden_patterns)
 
     assert select_profile("maven", language="kotlin") == kotlin_profile
     assert select_profile("pytest", language="kotlin").name == "python-fastapi"

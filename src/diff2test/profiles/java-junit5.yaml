@@ -13,6 +13,7 @@ instructions: |
   Match the project's existing test naming and structure.
 forbidden_patterns:
   - "@Disabled"
+  - "@Ignore"
   - "assertTrue(true)"
   - "assertEquals(true, true)"
 min_assertions: 1
