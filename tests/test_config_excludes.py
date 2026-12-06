@@ -19,5 +19,7 @@ def test_default_excludes_covers_required_categories() -> None:
         "test_*.py",
         "*_test.*",
         "*.md",
+        "target/**",
+        "**/target/**",
     }
     assert expected.issubset(set(DEFAULT_EXCLUDES))

@@ -28,6 +28,8 @@ _EXTENSION_LANGUAGE: dict[str, str] = {
     ".go": "go",
     ".rs": "rust",
     ".php": "php",
+    ".java": "java",
+    ".kt": "kotlin",
 }
 
 

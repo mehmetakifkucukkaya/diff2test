@@ -1,0 +1,19 @@
+name: java-junit5
+language: java
+framework: junit5
+test_dir: src/test/java
+test_file_pattern: "{stem}Test.java"
+example_globs:
+  - "src/test/java/**/*Test.java"
+instructions: |
+  Write idiomatic JUnit 5 tests for Java using org.junit.jupiter.api.Test and
+  org.junit.jupiter.api.Assertions. Use assertEquals, assertTrue, assertThrows, and
+  related assertions for concrete behavior and error cases. Keep the same package
+  declaration as the source file and import only symbols that exist in the source.
+  Match the project's existing test naming and structure.
+forbidden_patterns:
+  - "@Disabled"
+  - "@Ignore"
+  - "assertTrue(true)"
+  - "assertEquals(true, true)"
+min_assertions: 1

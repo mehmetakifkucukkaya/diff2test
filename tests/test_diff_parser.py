@@ -52,6 +52,8 @@ def test_parse_diff_extracts_added_modified_renamed_and_skips_deleted_binary() -
         ("cmd/server.go", "go"),
         ("src/lib.rs", "rust"),
         ("src/Billing.php", "php"),
+        ("src/main/java/com/example/Calc.java", "java"),
+        ("src/main/kotlin/com/example/Calc.kt", "kotlin"),
         ("README.md", ""),
         ("Makefile", ""),
     ],

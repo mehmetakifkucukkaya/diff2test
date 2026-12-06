@@ -3,6 +3,9 @@
 from dataclasses import dataclass, field
 from typing import ClassVar
 
+JVM_LANGUAGES: frozenset[str] = frozenset({"java", "kotlin"})
+JVM_FRAMEWORKS: frozenset[str] = frozenset({"maven", "gradle"})
+
 
 @dataclass(frozen=True)
 class Message:

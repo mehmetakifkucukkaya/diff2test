@@ -7,11 +7,15 @@ from typing import Any
 
 import yaml
 
+from diff2test.models import JVM_FRAMEWORKS
+
 _FRAMEWORK_TO_PROFILE: dict[str, str] = {
     "cargo": "rust-cargo",
     "flutter": "dart-flutter",
     "go": "go-testing",
     "jest": "typescript-jest",
+    "gradle": "java-junit5",
+    "maven": "java-junit5",
     "pest": "php-pest",
     "phpunit": "php-phpunit",
     "pytest": "python-fastapi",
@@ -126,7 +130,15 @@ def list_profiles(repo_root: Path | None = None) -> tuple[str, ...]:
     return tuple(sorted(names))
 
 
-def select_profile(framework: str | None, repo_root: Path | None = None) -> Profile:
-    """Select the best matching profile for ``framework``, falling back to ``generic``."""
-    profile_name = _FRAMEWORK_TO_PROFILE.get(framework or "", "generic")
+def select_profile(
+    framework: str | None,
+    repo_root: Path | None = None,
+    *,
+    language: str | None = None,
+) -> Profile:
+    """Select the best matching profile for ``framework`` and optional ``language``."""
+    if framework in JVM_FRAMEWORKS and language == "kotlin":
+        profile_name = "kotlin-junit5"
+    else:
+        profile_name = _FRAMEWORK_TO_PROFILE.get(framework or "", "generic")
     return load_profile(profile_name, repo_root=repo_root)

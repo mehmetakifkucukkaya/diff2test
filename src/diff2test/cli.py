@@ -21,6 +21,7 @@ from diff2test.github_api import (
     should_skip,
 )
 from diff2test.llm_client import LLMError
+from diff2test.models import JVM_LANGUAGES
 from diff2test.pipeline import collect_changes, run_pipeline
 from diff2test.profiles import ProfileError, select_profile
 from diff2test.runner import RunnerError, serialize_results
@@ -156,12 +157,19 @@ def detect(
     try:
         repo_root = get_repo_root((repo or Path(".")).resolve())
         cfg = load_config(repo_root, overrides={"base_ref": base})
-        profile = (
-            cfg.profile
-            if cfg.profile and cfg.profile != "auto"
-            else select_profile(cfg.framework, repo_root=repo_root).name
-        )
         changes = collect_changes(repo_root, cfg, head_ref=head)
+        if cfg.profile and cfg.profile != "auto":
+            profile = cfg.profile
+        else:
+            profile_language = next(
+                (change.language for change in changes if change.language in JVM_LANGUAGES),
+                changes[0].language if changes else None,
+            )
+            profile = select_profile(
+                cfg.framework,
+                repo_root=repo_root,
+                language=profile_language,
+            ).name
     except (ConfigError, ProfileError, GitError) as exc:
         typer.echo(f"Error: {exc}", err=True)
         raise typer.Exit(code=2) from exc
@@ -215,11 +223,12 @@ def init(
     detected = detect_framework(target_dir)
     framework, test_command = detected if detected else (None, "pytest {test_path}")
     profile_name = select_profile(framework, repo_root=target_dir).name
+    profile_value = "auto" if framework in {"maven", "gradle"} else profile_name
 
     lines = [
         "# diff2test configuration (all fields are optional)",
         f'test_command: "{test_command}"',
-        f"profile: {profile_name}",
+        f"profile: {profile_value}",
         "provider: github",
         "# model: openai/gpt-4o-mini",
         "base_ref: origin/main",

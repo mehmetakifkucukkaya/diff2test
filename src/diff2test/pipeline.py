@@ -1,11 +1,19 @@
 """End-to-end test generation pipeline shared by CLI and GitHub Actions."""
 
+import logging
 from pathlib import Path
 
 from diff2test.context_builder import build_context, build_mutation_strengthening_prompt
 from diff2test.git_handler import enrich_with_symbols, filter_changes, get_diff, parse_diff
 from diff2test.llm_client import LLMClient, create_client, extract_code
-from diff2test.models import Config, FileChange, GenerationResult, TestContext
+from diff2test.models import (
+    JVM_FRAMEWORKS,
+    JVM_LANGUAGES,
+    Config,
+    FileChange,
+    GenerationResult,
+    TestContext,
+)
 from diff2test.profiles import Profile, load_profile, select_profile
 from diff2test.quality import check_quality_thresholds, evaluate_test_quality
 from diff2test.runner import (
@@ -14,6 +22,19 @@ from diff2test.runner import (
     run_tests,
     write_report,
 )
+
+logger = logging.getLogger(__name__)
+
+
+def _filter_language_family(
+    changes: list[FileChange],
+    framework: str | None,
+) -> list[FileChange]:
+    if framework in JVM_FRAMEWORKS:
+        return [change for change in changes if change.language in JVM_LANGUAGES]
+    if framework and framework != "generic":
+        return [change for change in changes if change.language not in JVM_LANGUAGES]
+    return changes
 
 
 def collect_changes(
@@ -25,7 +46,17 @@ def collect_changes(
     """Extract, parse, filter, and enrich changed files between base and head."""
     diff_text = get_diff(repo_root, cfg.base_ref, head_ref)
     parsed = parse_diff(diff_text)
-    filtered = filter_changes(parsed, cfg)
+    family_filtered = _filter_language_family(parsed, cfg.framework)
+    if len(family_filtered) != len(parsed):
+        kept_paths = {change.path for change in family_filtered}
+        dropped = sorted(change.path for change in parsed if change.path not in kept_paths)
+        logger.info(
+            "Skipping %d file(s) outside the '%s' language family: %s",
+            len(dropped),
+            cfg.framework,
+            ", ".join(dropped),
+        )
+    filtered = filter_changes(family_filtered, cfg)
     return enrich_with_symbols(repo_root, filtered)
 
 
@@ -98,15 +129,37 @@ def run_pipeline(
     if not changes:
         return []
 
-    profile = (
+    explicit_profile = (
         load_profile(cfg.profile, repo_root=repo_root)
         if cfg.profile and cfg.profile != "auto"
-        else select_profile(cfg.framework, repo_root=repo_root)
+        else None
     )
+
+    def profile_for(change: FileChange) -> Profile:
+        if explicit_profile is None:
+            return select_profile(
+                cfg.framework,
+                repo_root=repo_root,
+                language=change.language,
+            )
+        if (
+            change.language in JVM_LANGUAGES
+            and explicit_profile.language in JVM_LANGUAGES
+            and explicit_profile.language != change.language
+        ):
+            logger.warning(
+                "Profile '%s' targets %s but '%s' is a %s change; generated tests may not compile.",
+                explicit_profile.name,
+                explicit_profile.language,
+                change.path,
+                change.language,
+            )
+        return explicit_profile
 
     if dry_run:
         dry_results: list[GenerationResult] = []
         for change in changes:
+            profile = profile_for(change)
             ctx = build_context(repo_root, change, cfg, profile=profile)
             dry_results.append(
                 GenerationResult(
@@ -122,6 +175,7 @@ def run_pipeline(
     llm = client if client is not None else create_client(cfg)
     results: list[GenerationResult] = []
     for change in changes:
+        profile = profile_for(change)
         ctx = build_context(repo_root, change, cfg, profile=profile)
         result = generate_with_healing(
             repo_root,

@@ -89,3 +89,32 @@ def test_build_command_for_vitest_and_jest() -> None:
         "jest",
         "--watchAll=false",
     ]
+
+
+def test_build_command_supports_test_stem_placeholder() -> None:
+    target = Path("src/test/java/com/example/CalcTest.java")
+    kotlin_target = Path("src/test/kotlin/com/example/CalcTest.kt")
+
+    assert _build_command("mvn test -Dtest={test_stem}", target) == [
+        "mvn",
+        "test",
+        "-Dtest=CalcTest",
+    ]
+    assert _build_command("mvn test -Dtest={test_stem}", None) == ["mvn", "test"]
+    assert _build_command("mvn test -Dtest={test_stem}", kotlin_target) == [
+        "mvn",
+        "test",
+        "-Dtest=CalcTest",
+    ]
+    assert _build_command('./gradlew test --tests "*{test_stem}"', target) == [
+        "./gradlew",
+        "test",
+        "--tests",
+        "*CalcTest",
+    ]
+    assert _build_command('./gradlew test --tests "*{test_stem}"', None) == [
+        "./gradlew",
+        "test",
+        "--tests",
+        "*",
+    ]
