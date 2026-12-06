@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.7.2](https://github.com/mehmetakifkucukkaya/diff2test/compare/v0.7.1...v0.7.2) (2026-12-06)
+
+
+### Bug Fixes
+
+* **ci:** publish to pypi when release-please completes ([#70](https://github.com/mehmetakifkucukkaya/diff2test/issues/70)) ([f8911dd](https://github.com/mehmetakifkucukkaya/diff2test/commit/f8911dd27f0e140a376d814270325bd26a0919c4))
+
 ## [0.7.1](https://github.com/mehmetakifkucukkaya/diff2test/compare/v0.7.0...v0.7.1) (2026-12-06)
 
 
