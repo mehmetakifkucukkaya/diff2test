@@ -132,7 +132,6 @@ def load_pr_context(environ: Mapping[str, str] | None = None) -> PRContext:
     token = (env.get("GITHUB_TOKEN") or env.get("GH_TOKEN") or "").strip()
     if not token:
         raise GitHubAPIError("GITHUB_TOKEN is not set.")
-
     base_info = pr_data.get("base") or {}
     head_info = pr_data.get("head") or {}
     head_repo = str((head_info.get("repo") or {}).get("full_name") or repo).strip()
@@ -142,6 +141,12 @@ def load_pr_context(environ: Mapping[str, str] | None = None) -> PRContext:
     except (KeyError, TypeError, ValueError) as exc:
         raise GitHubAPIError("Pull request payload is missing a valid 'number'.") from exc
 
+    # The event payload carries the actor that triggered the run. GITHUB_ACTOR is only a
+    # fallback: GitHub ignores attempts to overwrite GITHUB_* default environment variables,
+    # so a fixture cannot rely on overriding it from a workflow step.
+    sender_login = str((payload.get("sender") or {}).get("login") or "").strip()
+    actor = sender_login or env.get("GITHUB_ACTOR", "").strip()
+
     return PRContext(
         repo=repo,
         pr_number=pr_number,
@@ -150,7 +155,7 @@ def load_pr_context(environ: Mapping[str, str] | None = None) -> PRContext:
         head_ref=str(head_info.get("ref") or ""),
         head_sha=str(head_info.get("sha") or ""),
         head_repo=head_repo,
-        actor=env.get("GITHUB_ACTOR", "").strip(),
+        actor=actor,
         token=token,
         api_url=env.get("GITHUB_API_URL", "https://api.github.com").rstrip("/"),
     )
