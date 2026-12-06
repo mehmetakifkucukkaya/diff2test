@@ -176,8 +176,8 @@ def test_cli_exit_codes_and_summary_output(
     # Exit 3 on LLM error (missing key)
     llm_err = runner.invoke(
         app,
-        ["generate", "--repo", str(repo), "--base", "main", "--provider", "github"],
-        env={"GITHUB_TOKEN": "", "DIFF2TEST_API_KEY": ""},
+        ["generate", "--repo", str(repo), "--base", "main", "--provider", "openai"],
+        env={"OPENAI_API_KEY": "", "DIFF2TEST_API_KEY": ""},
     )
     assert llm_err.exit_code == 3
 

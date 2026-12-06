@@ -263,12 +263,17 @@ class ProviderPreset:
     requires_api_key: bool = True
 
 
-PROVIDER_PRESETS: dict[str, ProviderPreset] = {
-    "github": ProviderPreset(
-        base_url="https://models.github.ai/inference",
-        api_key_env="GITHUB_TOKEN",
-        default_model="openai/gpt-4o-mini",
+RETIRED_PROVIDER_MESSAGES: dict[str, str] = {
+    "github": (
+        "Provider 'github' (GitHub Models) is retired: GitHub shut down the playground, model "
+        "catalog, inference API, and BYOK on 2026-07-30, and models.github.ai now answers "
+        "requests with a plain-text 'OK' instead of a completion. Configure a BYOK provider "
+        "instead, for example 'openai' with OPENAI_API_KEY (or DIFF2TEST_API_KEY), or a local "
+        "provider such as 'ollama'."
     ),
+}
+
+PROVIDER_PRESETS: dict[str, ProviderPreset] = {
     "openai": ProviderPreset(
         base_url="https://api.openai.com/v1",
         api_key_env="OPENAI_API_KEY",
@@ -366,7 +371,11 @@ def resolve_default_provider(
     configured: str | None,
     environ: Mapping[str, str] | None = None,
 ) -> str:
-    """Resolve the effective LLM provider, defaulting to GitHub Models."""
+    """Resolve the effective LLM provider.
+
+    The implicit default is still ``github``, which is retired; keeping it means an
+    unconfigured run fails with the retirement guidance instead of a confusing payload error.
+    """
     if configured and configured.strip():
         return configured.strip().lower()
     env = os.environ if environ is None else environ
@@ -399,6 +408,10 @@ def _build_provider_client(
     base_url: str | None,
     env: Mapping[str, str],
 ) -> LLMClient:
+    retired_message = RETIRED_PROVIDER_MESSAGES.get(provider)
+    if retired_message is not None:
+        raise LLMError(retired_message)
+
     if provider == "litellm":
         resolved_key = api_key or env.get("DIFF2TEST_API_KEY") or None
         return LiteLLMClient(model=model or "gpt-4o-mini", api_key=resolved_key)

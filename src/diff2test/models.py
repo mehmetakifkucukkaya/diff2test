@@ -22,6 +22,8 @@ class Config:
     test_command: str | None = None
     framework: str | None = None
     profile: str = "auto"
+    # Deprecated default: GitHub Models was retired on 2026-07-30, so an unset provider now
+    # fails with retirement guidance. Set a BYOK provider (openai, anthropic, ollama, ...).
     provider: str = "github"
     model: str | None = None
     fallback_provider: str | None = None

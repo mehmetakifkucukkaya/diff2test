@@ -28,14 +28,14 @@
 | Projenin mevcut test stilini klonlar | Evet (few-shot) | Evet | Nadiren |
 | Testi çalıştırıp hataları düzeltir | Evet (3 deneme) | Manuel | Hayır |
 | Boş test & assertion azalması koruması | Evet | N/A | Hayır |
-| Sıfır ek secret ile GitHub Actions | Evet (GitHub Models) | N/A | Harici kurulum gerekir |
+| BYOK sağlayıcı anahtarıyla GitHub Actions | Evet | N/A | Harici kurulum gerekir |
 | Mevcut test dosyalarının üzerine yazmaz | Evet | Manuel | Riskli |
 
 ## Hızlı Başlangıç
 
-### GitHub Action (Ek Secret Olmadan)
+### GitHub Action (BYOK Kurulumu)
 
-Deponuza `.github/workflows/diff2test.yml` dosyasını ekleyin. Varsayılan **GitHub Models** sağlayıcısı ile (`models: read` izniyle) harici API anahtarı gerekmez:
+Deponuza `.github/workflows/diff2test.yml` dosyasını ekleyin. **GitHub Models 2026-07-30'da emekliye ayrıldı**, bu yüzden bir BYOK sağlayıcının API anahtarı gerekir — `api-key` ile geçin (veya sağlayıcıya özel env değişkenini kullanın):
 
 ```yaml
 name: diff2test
@@ -47,7 +47,6 @@ on:
 permissions:
   contents: write       # mode: commit kullanıldığında gerekir
   pull-requests: write  # PR özet yorumunu oluşturmak/güncellemek için gerekir
-  models: read          # GITHUB_TOKEN ile GitHub Models çağrısı için gerekir
 
 jobs:
   diff2test:
@@ -62,6 +61,8 @@ jobs:
       - uses: mehmetakifkucukkaya/diff2test@v0
         with:
           mode: comment
+          provider: openai
+          api-key: ${{ secrets.OPENAI_API_KEY }}
 ```
 
 ### Yerel CLI
@@ -75,8 +76,8 @@ pip install diff-to-test
 diff2test detect --base origin/main
 
 # Mevcut daldaki değişiklikler için test üretin ve doğrulayın
-export GITHUB_TOKEN="token"   # veya DIFF2TEST_API_KEY / sağlayıcıya özel env var
-diff2test generate --base origin/main
+export OPENAI_API_KEY="sk-..."   # veya DIFF2TEST_API_KEY / başka sağlayıcının env var'ı
+diff2test generate --base origin/main --provider openai
 
 # Açıklamalı .diff2test.yml şablonu oluşturun
 diff2test init
@@ -87,11 +88,11 @@ diff2test init
 - **Gizlilik — LLM'e hangi kodlar gönderilir?**
   Yalnızca filtrelenmiş `git diff`, değişen kaynak dosya(lar) ve en fazla 2 benzer mevcut test dosyası seçtiğiniz sağlayıcıya gönderilir. %100 yerel ve ağsız kullanım için `provider: ollama` veya `provider: lmstudio` kullanabilirsiniz.
 - **Maliyet:**
-  Varsayılan `github` sağlayıcısı `GITHUB_TOKEN` üzerinden GitHub Models kullanır (GitHub Models kota/hız limitlerine tabidir). İstediğiniz zaman yerleşik sağlayıcılara (`openai`, `anthropic`, `gemini`, `deepseek`, `groq`, `openrouter`, `mistral`, `ollama`, `lmstudio`, `openai-compatible` veya `litellm`) geçebilirsiniz.
+  Anahtarı siz getirirsiniz: bir sağlayıcı seçin (`openai`, `anthropic`, `gemini`, `deepseek`, `groq`, `openrouter`, `mistral`, `ollama`, `lmstudio`, `openai-compatible` veya `litellm`) ve anahtarını `api-key` / `DIFF2TEST_API_KEY` / sağlayıcının kendi env değişkeniyle verin. Eski sıfır-secret `github` sağlayıcısı (GitHub Models) 2026-07-30'da GitHub tarafından emekliye ayrıldı ve artık BYOK sağlayıcı seçmenizi söyleyen açık bir hatayla durur.
 - **Desteklenen Diller ve Framework'ler:**
   `pytest` (`python-fastapi`), `flutter test` (`dart-flutter`), `go test` (`go-testing`), `vitest` (`typescript-vitest`), `jest` (`typescript-jest`), `cargo test` (`rust-cargo`), `phpunit` (`php-phpunit`), `pest` (`php-pest`) ve `mvn test` / `./gradlew test` (`java-junit5` ve `kotlin-junit5`) için yerleşik profiller sunulur. Genel `npm test` otomatik algılaması şu an deneyseldir (varsayılan olarak `generic` profili kullanılır). Yeni framework'ler [özel YAML profilleri](docs/writing-profiles.md) ile eklenebilir.
 - **Bilinen Sınırlamalar ve Sorun Giderme:**
-  - **Hız limitleri (`429`):** Varsayılan `fail-on-error: false` sayesinde kota aşımında PR kırılmaz, uyarı yorumu bırakılır. Gerekirse `.diff2test.yml` içinde `fallback_provider` / `fallback_model` tanımlayın, `model` değiştirin veya BYOK `api-key` kullanın.
+  - **Hız limitleri (`429`):** Varsayılan `fail-on-error: false` sayesinde kota aşımında PR kırılmaz, uyarı yorumu bırakılır. Gerekirse `.diff2test.yml` içinde `fallback_provider` / `fallback_model` tanımlayın, `model` değiştirin veya başka bir sağlayıcının `api-key` değerini kullanın.
   - **Fork PR'ları:** Fork'tan açılan PR'larda yazma izni olmadığı için `mode: commit` otomatik olarak `mode: comment` moduna düşer.
   - **Shallow clone:** `fetch-depth: 0` önerilir; `fetch-depth: 1` kullanılırsa `diff2test` taban dalını otomatik fetch eder.
   - **Üretilen assertion'ları gözden geçirin:** Self-healing döngüsü testlerin mevcut koda karşı geçtiğini doğrular, ancak kaynak kodun iş mantığına uygun olduğunu garanti etmez. Hatalı bir davranışın geçen test olarak kalıcılaşmaması için PR'lardaki beklenen değerleri mutlaka inceleyin (varsayılan mod zaten `mode: comment`'tir).

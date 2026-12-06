@@ -7,7 +7,6 @@ on:
 permissions:
   contents: read
   pull-requests: write
-  models: read
 
 jobs:
   generate-tests:
@@ -34,6 +33,7 @@ jobs:
         uses: ./
         with:
           mode: comment
-          provider: github
+          provider: openai
+          api-key: ${{ secrets.OPENAI_API_KEY }}
           test-command: "python -m pytest {test_path} -q"
           fail-on-error: "false"

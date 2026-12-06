@@ -138,7 +138,6 @@ def test_openai_compatible_client_raises_on_401_500_and_malformed() -> None:
 @pytest.mark.parametrize(
     ("provider", "env_key", "expected_url", "expected_model"),
     [
-        ("github", "GITHUB_TOKEN", "https://models.github.ai/inference", "openai/gpt-4o-mini"),
         ("openai", "OPENAI_API_KEY", "https://api.openai.com/v1", "gpt-4o-mini"),
         ("groq", "GROQ_API_KEY", "https://api.groq.com/openai/v1", "llama-3.3-70b-versatile"),
         ("deepseek", "DEEPSEEK_API_KEY", "https://api.deepseek.com/v1", "deepseek-chat"),
@@ -174,8 +173,28 @@ def test_create_client_ollama_requires_no_key_and_missing_key_raises() -> None:
     assert ollama.model == "qwen2.5-coder:14b"
     assert ollama.api_key is None
 
-    with pytest.raises(LLMError, match="GITHUB_TOKEN"):
-        create_client(Config(provider="github"), environ={})
+    with pytest.raises(LLMError, match="OPENAI_API_KEY"):
+        create_client(Config(provider="openai"), environ={})
+
+
+def test_retired_github_provider_fails_fast_with_guidance() -> None:
+    with pytest.raises(LLMError, match="retired") as exc_info:
+        create_client(Config(provider="github"), environ={"GITHUB_TOKEN": "ghs_123"})
+
+    message = str(exc_info.value)
+    assert "2026-07-30" in message
+    assert "OPENAI_API_KEY" in message
+
+    # The implicit default resolves to the retired provider and fails the same way.
+    with pytest.raises(LLMError, match="retired"):
+        create_client(Config(), environ={"GITHUB_TOKEN": "ghs_123"})
+
+    # A retired fallback provider is rejected too.
+    with pytest.raises(LLMError, match="retired"):
+        create_client(
+            Config(provider="openai", fallback_provider="github"),
+            environ={"OPENAI_API_KEY": "sk-123", "GITHUB_TOKEN": "ghs_123"},
+        )
 
 
 def test_litellm_client_missing_dependency_raises_clear_error(
@@ -235,22 +254,28 @@ def test_fake_llm_client_records_calls_and_exhausts() -> None:
         fake.complete(m1)
 
 
-def test_default_config_selects_github_models_with_token_and_respects_model_override() -> None:
+def test_default_config_requires_explicit_provider_and_respects_model_override() -> None:
     from diff2test.llm_client import OpenAICompatibleClient, resolve_default_provider
 
     assert resolve_default_provider("", {"GITHUB_TOKEN": "ghs_123"}) == "github"
     assert resolve_default_provider(None, {}) == "github"
     assert resolve_default_provider(" DeepSeek ", {"GITHUB_TOKEN": "ghs_123"}) == "deepseek"
 
-    default_client = create_client(Config(), environ={"GITHUB_TOKEN": "ghs_123"})
-    assert isinstance(default_client, OpenAICompatibleClient)
-    assert default_client.base_url == "https://models.github.ai/inference"
-    assert default_client.model == "openai/gpt-4o-mini"
-    assert default_client.api_key == "ghs_123"
+    with pytest.raises(LLMError, match="retired"):
+        create_client(Config(), environ={"GITHUB_TOKEN": "ghs_123"})
 
-    overridden = create_client(Config(model="openai/gpt-4.1"), environ={"GITHUB_TOKEN": "ghs_123"})
+    explicit = create_client(Config(provider="openai"), environ={"OPENAI_API_KEY": "sk-123"})
+    assert isinstance(explicit, OpenAICompatibleClient)
+    assert explicit.base_url == "https://api.openai.com/v1"
+    assert explicit.model == "gpt-4o-mini"
+    assert explicit.api_key == "sk-123"
+
+    overridden = create_client(
+        Config(provider="openai", model="gpt-4.1"),
+        environ={"OPENAI_API_KEY": "sk-123"},
+    )
     assert isinstance(overridden, OpenAICompatibleClient)
-    assert overridden.model == "openai/gpt-4.1"
+    assert overridden.model == "gpt-4.1"
 
 
 def test_rate_limit_error_includes_retry_after_and_guidance() -> None:
@@ -261,8 +286,8 @@ def test_rate_limit_error_includes_retry_after_and_guidance() -> None:
 
     sleeps: list[float] = []
     client = OpenAICompatibleClient(
-        base_url="https://models.github.ai/inference",
-        model="openai/gpt-4o-mini",
+        base_url="https://api.openai.com/v1",
+        model="gpt-4o-mini",
         max_attempts=2,
         transport=httpx.MockTransport(
             lambda _: httpx.Response(
@@ -461,23 +486,23 @@ def test_create_client_with_fallback_model_and_provider() -> None:
     from diff2test.llm_client import FallbackLLMClient, OpenAICompatibleClient
 
     same_prov = create_client(
-        Config(provider="github", model="openai/gpt-4.1", fallback_model="openai/gpt-4o-mini"),
-        environ={"GITHUB_TOKEN": "ghs_123"},
+        Config(provider="openai", model="gpt-4.1", fallback_model="gpt-4o-mini"),
+        environ={"OPENAI_API_KEY": "sk-123"},
     )
     assert isinstance(same_prov, FallbackLLMClient)
     assert isinstance(same_prov.primary, OpenAICompatibleClient)
     assert isinstance(same_prov.fallback, OpenAICompatibleClient)
-    assert same_prov.primary.model == "openai/gpt-4.1"
-    assert same_prov.fallback.model == "openai/gpt-4o-mini"
-    assert same_prov.fallback.api_key == "ghs_123"
+    assert same_prov.primary.model == "gpt-4.1"
+    assert same_prov.fallback.model == "gpt-4o-mini"
+    assert same_prov.fallback.api_key == "sk-123"
 
     cross_prov = create_client(
         Config(
-            provider="github",
+            provider="openai",
             fallback_provider="groq",
             fallback_model="llama-3.3-70b-versatile",
         ),
-        environ={"GITHUB_TOKEN": "ghs_123", "GROQ_API_KEY": "gsk_456"},
+        environ={"OPENAI_API_KEY": "sk-123", "GROQ_API_KEY": "gsk_456"},
     )
     assert isinstance(cross_prov, FallbackLLMClient)
     assert isinstance(cross_prov.fallback, OpenAICompatibleClient)

@@ -28,14 +28,14 @@ English | [Türkçe](README.tr.md)
 | Clones repo's existing test style | Yes (few-shot) | Yes | Rarely |
 | Runs test suite & self-heals failures | Yes (up to 3x) | Manual | No |
 | Hollow-test & assertion-drop guards | Yes | N/A | No |
-| Zero-config GitHub Actions (`GITHUB_TOKEN`) | Yes (GitHub Models) | N/A | Requires external setup |
+| Runs in GitHub Actions with a BYOK provider key | Yes | N/A | Requires external setup |
 | Never overwrites existing test files | Yes | Manual | Risky |
 
 ## Quick Start
 
-### GitHub Action (Zero-Secret Setup)
+### GitHub Action (BYOK Setup)
 
-Create `.github/workflows/diff2test.yml` in your repository. No external API key is needed when using the default **GitHub Models** provider (`models: read` permission):
+Create `.github/workflows/diff2test.yml` in your repository. **GitHub Models was retired on 2026-07-30**, so an API key for a BYOK provider is required — pass it as `api-key` (or set the provider-specific environment variable):
 
 ```yaml
 name: diff2test
@@ -47,7 +47,6 @@ on:
 permissions:
   contents: write       # Needed when mode: commit
   pull-requests: write  # Needed to post/update the PR report comment
-  models: read          # Needed for GitHub Models inference via GITHUB_TOKEN
 
 jobs:
   diff2test:
@@ -62,6 +61,8 @@ jobs:
       - uses: mehmetakifkucukkaya/diff2test@v0
         with:
           mode: comment
+          provider: openai
+          api-key: ${{ secrets.OPENAI_API_KEY }}
 ```
 
 ### Local CLI
@@ -75,8 +76,8 @@ pip install diff-to-test
 diff2test detect --base origin/main
 
 # Generate and verify tests for current branch changes
-export GITHUB_TOKEN="your_token"   # or DIFF2TEST_API_KEY / provider-specific env var
-diff2test generate --base origin/main
+export OPENAI_API_KEY="sk-..."   # or DIFF2TEST_API_KEY / another provider's env var
+diff2test generate --base origin/main --provider openai
 
 # Create a commented .diff2test.yml template
 diff2test init
@@ -87,11 +88,11 @@ diff2test init
 - **Privacy — what code is sent to the LLM?**
   Only the filtered `git diff`, the changed source file(s), and up to 2 similar existing test files are sent to the provider you configure. For 100% local execution with zero external network calls, use `provider: ollama` or `provider: lmstudio`.
 - **Cost:**
-  Using the default `github` provider runs on GitHub Models via `GITHUB_TOKEN` (subject to GitHub Models rate limits). You can switch to any built-in provider (`openai`, `anthropic`, `gemini`, `deepseek`, `groq`, `openrouter`, `mistral`, `ollama`, `lmstudio`, `openai-compatible`, or `litellm`) at any time.
+  You bring your own key: pick a provider (`openai`, `anthropic`, `gemini`, `deepseek`, `groq`, `openrouter`, `mistral`, `ollama`, `lmstudio`, `openai-compatible`, or `litellm`) and supply its key via `api-key` / `DIFF2TEST_API_KEY` / the provider's own environment variable. The former zero-secret `github` provider (GitHub Models) was retired by GitHub on 2026-07-30 and now fails fast with guidance to pick a BYOK provider.
 - **Supported Languages & Frameworks:**
   Built-in profiles are included for `pytest` (`python-fastapi`), `flutter test` (`dart-flutter`), `go test` (`go-testing`), `vitest` (`typescript-vitest`), `jest` (`typescript-jest`), `cargo test` (`rust-cargo`), `phpunit` (`php-phpunit`), `pest` (`php-pest`), and `mvn test` / `./gradlew test` (`java-junit5` and `kotlin-junit5`). Generic `npm test` auto-detection is currently experimental (`generic` profile by default). Additional frameworks can be added via [custom YAML profiles](docs/writing-profiles.md).
 - **Known Limitations & Troubleshooting:**
-  - **Rate limits (`429`):** By default `fail-on-error` is `false`, so rate limits post a warning comment without breaking your PR. Configure `fallback_provider` / `fallback_model` in `.diff2test.yml`, switch `model`, or use a BYOK `api-key` if you hit GitHub Models quotas.
+  - **Rate limits (`429`):** By default `fail-on-error` is `false`, so rate limits post a warning comment without breaking your PR. Configure `fallback_provider` / `fallback_model` in `.diff2test.yml`, switch `model`, or use a different provider's `api-key` if you hit a quota.
   - **Fork PRs:** Pull requests from forks lack write tokens, so `mode: commit` automatically falls back to `mode: comment`.
   - **Shallow clones:** `fetch-depth: 0` is recommended; if `fetch-depth: 1` is used, `diff2test` fetches the base branch as a fallback.
   - **Review generated assertions:** Self-healing verifies that generated tests execute and pass against the current implementation, not that the implementation matches business intent. Always review expected values in PRs (`mode: comment` is the default) so a bug in source code is not locked in as a passing test.
