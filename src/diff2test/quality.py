@@ -390,6 +390,17 @@ def generate_dart_mutants(
     return mutants[:max_mutants]
 
 
+def _clear_bytecode_caches(root: Path) -> None:
+    """Delete cached bytecode under ``root`` so mutants cannot be masked by stale ``.pyc`` files.
+
+    Python validates a ``.pyc`` against the source size and mtime truncated to whole seconds,
+    so a mutant written within the same second with an identical length (for example
+    ``Sub -> Add``) can be served from bytecode produced by the previous run and survive.
+    """
+    for cache_dir in list(root.rglob("__pycache__")):
+        shutil.rmtree(cache_dir, ignore_errors=True)
+
+
 def run_mutation_testing(
     repo_root: Path,
     source_rel_path: str,
@@ -431,6 +442,7 @@ def run_mutation_testing(
         temp_source = temp_root / source_rel_path
 
         try:
+            _clear_bytecode_caches(temp_root)
             baseline_code, _ = run_tests(temp_root, test_rel_path, cfg)
         except RunnerError as exc:
             logger.warning(
@@ -450,6 +462,7 @@ def run_mutation_testing(
 
         for lineno, desc, mutated_code in mutants:
             temp_source.write_text(mutated_code, encoding="utf-8", newline="\n")
+            _clear_bytecode_caches(temp_root)
             exit_code, _ = run_tests(temp_root, test_rel_path, cfg)
             if exit_code == 127:
                 logger.warning(
