@@ -99,6 +99,41 @@ def test_builtin_php_profile_discovers_php_examples(tmp_path: Path) -> None:
     assert [path.as_posix() for path in examples] == ["tests/Services/InvoiceTest.php"]
 
 
+def test_find_example_tests_discovers_jvm_test_classes(tmp_path: Path) -> None:
+    _write(
+        tmp_path / "src" / "test" / "java" / "com" / "example" / "InvoiceTest.java",
+        "class InvoiceTest {}\n",
+    )
+    _write(
+        tmp_path / "src" / "test" / "java" / "com" / "example" / "InvoiceHelper.java",
+        "class InvoiceHelper {}\n",
+    )
+    change = FileChange(path="src/main/java/com/example/Invoice.java", status="M", language="java")
+
+    examples = find_example_tests(tmp_path, change)
+
+    assert [path.as_posix() for path in examples] == ["src/test/java/com/example/InvoiceTest.java"]
+
+
+def test_find_example_tests_prefers_matching_jvm_class(tmp_path: Path) -> None:
+    _write(
+        tmp_path / "src" / "test" / "java" / "com" / "example" / "OtherTest.java",
+        "class OtherTest {}\n",
+    )
+    _write(
+        tmp_path / "src" / "test" / "java" / "com" / "example" / "InvoiceTest.java",
+        "class InvoiceTest {}\n",
+    )
+    change = FileChange(path="src/main/java/com/example/Invoice.java", status="M", language="java")
+
+    examples = find_example_tests(tmp_path, change, limit=2)
+
+    assert [path.as_posix() for path in examples] == [
+        "src/test/java/com/example/InvoiceTest.java",
+        "src/test/java/com/example/OtherTest.java",
+    ]
+
+
 def test_build_context_includes_dart_test_helpers(tmp_path: Path) -> None:
     from diff2test.context_builder import build_context
     from diff2test.models import Config

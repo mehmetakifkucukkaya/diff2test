@@ -46,13 +46,19 @@ def split_command(raw_cmd: str) -> list[str]:
 
 
 def _build_command(template: str, test_path: Path | None) -> list[str]:
-    if test_path is not None:
-        raw_cmd = template.replace("{test_path}", test_path.as_posix())
-    else:
-        raw_cmd = template.replace("{test_path}", "").strip()
-        if raw_cmd.endswith("--"):
-            raw_cmd = raw_cmd[:-2].strip()
-    parts = split_command(raw_cmd)
+    raw_cmd = template.replace(
+        "{test_path}",
+        test_path.as_posix() if test_path is not None else "",
+    )
+    raw_cmd = raw_cmd.replace(
+        "{test_stem}",
+        test_path.stem if test_path is not None else "",
+    ).strip()
+
+    if test_path is None and raw_cmd.endswith("--"):
+        raw_cmd = raw_cmd[:-2].strip()
+
+    parts = [part for part in split_command(raw_cmd) if part and part != "-Dtest="]
     if not parts:
         raise RunnerError("Resolved test command is empty.")
     return parts
@@ -165,6 +171,14 @@ _LANG_TEST_FUNC_RE: dict[str, re.Pattern[str]] = {
     "javascript": re.compile(r"\b(?:it|test)\s*\("),
     "go": re.compile(r"\bfunc\s+Test\w+\s*\("),
     "rust": re.compile(r"#\[test\]"),
+    "java": re.compile(
+        r"@(?:[A-Za-z_]\w*\.)*"
+        r"(?:ParameterizedTest|RepeatedTest|TestFactory|TestTemplate|Test)\b"
+    ),
+    "kotlin": re.compile(
+        r"@(?:[A-Za-z_]\w*\.)*"
+        r"(?:ParameterizedTest|RepeatedTest|TestFactory|TestTemplate|Test)\b"
+    ),
     "php": re.compile(
         r"#\[\s*(?:[A-Za-z_]\w*\\)*Test(?:\s*\([^]]*\))?\s*\]"
         r"|\bfunction\s+test\w*\s*\(|\b(?:it|test)\s*\(",
@@ -178,6 +192,8 @@ _LANG_ASSERTION_RE: dict[str, re.Pattern[str]] = {
     "javascript": re.compile(r"\b(?:expect\s*\(|assert\.)"),
     "go": re.compile(r"\bt\.(?:Error|Errorf|Fatal|Fatalf|Fail)\b|\bassert\."),
     "rust": re.compile(r"\bassert(?:_eq|_ne)?!\s*\("),
+    "java": re.compile(r"\bassert[A-Z]\w*\s*\("),
+    "kotlin": re.compile(r"\bassert[A-Z]\w*\s*\("),
     "php": re.compile(
         r"\b(?:assert[A-Za-z_]\w*|expect(?:Exception)?)\s*\(",
         re.IGNORECASE,
@@ -434,7 +450,11 @@ def generate_with_healing(
     full_suite: bool = False,
 ) -> GenerationResult:
     """Generate, guard-check, and run tests with up to ``cfg.max_retries`` attempts."""
-    active_profile = profile or select_profile(cfg.framework, repo_root=repo_root)
+    active_profile = profile or select_profile(
+        cfg.framework,
+        repo_root=repo_root,
+        language=ctx.source_file.language,
+    )
     rel_test_path = Path(ctx.target_test_path)
     attempts: list[Attempt] = []
     previous_passing_guard_code: str | None = None

@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 
 from diff2test.models import Config
-from diff2test.pipeline import run_pipeline
+from diff2test.pipeline import collect_changes, run_pipeline
 from tests.fakes import FakeLLMClient
 
 
@@ -130,3 +130,85 @@ def test_run_pipeline_skips_baseline_when_command_targets_test_path(tmp_path: Pa
 
     assert len(fake.calls) == 1
     assert results[0].success is True
+
+
+def _setup_jvm_repo(tmp_path: Path, *, java: bool = True, kotlin: bool = False) -> Path:
+    _git(tmp_path, "init", "-b", "main")
+    _git(tmp_path, "config", "user.name", "Test User")
+    _git(tmp_path, "config", "user.email", "test@example.com")
+    (tmp_path / "pom.xml").write_text("<project/>\n", encoding="utf-8")
+    java_file = tmp_path / "src" / "main" / "java" / "com" / "example" / "Calc.java"
+    kotlin_file = tmp_path / "src" / "main" / "kotlin" / "com" / "example" / "Calc.kt"
+    if java:
+        java_file.parent.mkdir(parents=True)
+        java_file.write_text("package com.example;\nclass Calc {}\n", encoding="utf-8")
+    if kotlin:
+        kotlin_file.parent.mkdir(parents=True)
+        kotlin_file.write_text("package com.example\nclass Calc\n", encoding="utf-8")
+    _git(tmp_path, "add", ".")
+    _git(tmp_path, "commit", "-m", "initial")
+
+    _git(tmp_path, "checkout", "-b", "feat/jvm")
+    if java:
+        java_file.write_text(
+            "package com.example;\nclass Calc {\n    int add(int a, int b) { return a + b; }\n}\n",
+            encoding="utf-8",
+        )
+    if kotlin:
+        kotlin_file.write_text(
+            "package com.example\nclass Calc {\n    fun add(a: Int, b: Int): Int = a + b\n}\n",
+            encoding="utf-8",
+        )
+    _git(tmp_path, "add", ".")
+    _git(tmp_path, "commit", "-m", "change jvm")
+    return tmp_path
+
+
+def test_collect_changes_keeps_only_jvm_files_in_jvm_repo(tmp_path: Path) -> None:
+    repo = _setup_jvm_repo(tmp_path)
+    ts_file = repo / "src" / "main" / "typescript" / "app.ts"
+    ts_file.parent.mkdir(parents=True)
+    ts_file.write_text("export const x = 1;\n", encoding="utf-8")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-m", "add ts")
+
+    cfg = Config(base_ref="main", framework="maven", test_command="mvn test -Dtest={test_stem}")
+    changes = collect_changes(repo, cfg)
+    assert [change.path for change in changes] == ["src/main/java/com/example/Calc.java"]
+
+
+def test_collect_changes_drops_jvm_files_in_non_jvm_repo(tmp_path: Path) -> None:
+    repo = _setup_jvm_repo(tmp_path)
+    py_file = repo / "src" / "calc.py"
+    py_file.write_text("def add(a, b):\n    return a + b\n", encoding="utf-8")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-m", "add python")
+
+    cfg = Config(base_ref="main", framework="pytest", test_command="pytest {test_path}")
+    changes = collect_changes(repo, cfg)
+    assert [change.path for change in changes] == ["src/calc.py"]
+
+
+def test_collect_changes_does_not_filter_without_framework(tmp_path: Path) -> None:
+    repo = _setup_jvm_repo(tmp_path)
+    cfg = Config(base_ref="main", framework=None, test_command="echo {test_path}")
+    changes = collect_changes(repo, cfg)
+    assert [change.path for change in changes] == ["src/main/java/com/example/Calc.java"]
+
+
+def test_run_pipeline_selects_profile_per_jvm_language(tmp_path: Path) -> None:
+    repo = _setup_jvm_repo(tmp_path, java=True, kotlin=True)
+    cfg = Config(base_ref="main", framework="maven", test_command="mvn test -Dtest={test_stem}")
+    results = run_pipeline(repo, cfg, client=FakeLLMClient([]), dry_run=True)
+
+    assert {result.source_path for result in results} == {
+        "src/main/java/com/example/Calc.java",
+        "src/main/kotlin/com/example/Calc.kt",
+    }
+    targets = {result.source_path: result.test_path for result in results}
+    assert (
+        targets["src/main/java/com/example/Calc.java"] == "src/test/java/com/example/CalcTest.java"
+    )
+    assert (
+        targets["src/main/kotlin/com/example/Calc.kt"] == "src/test/kotlin/com/example/CalcTest.kt"
+    )

@@ -213,3 +213,65 @@ def test_detect_composer_php_framework_before_js_markers(
     )
 
     assert detect_framework(tmp_path) == expected
+
+
+def test_detect_jvm_framework_by_marker(tmp_path: Path) -> None:
+    (tmp_path / "pom.xml").write_text("", encoding="utf-8")
+    assert detect_framework(tmp_path) == ("maven", "mvn test -Dtest={test_stem}")
+
+    (tmp_path / "pom.xml").unlink()
+    (tmp_path / "build.gradle").write_text("", encoding="utf-8")
+    assert detect_framework(tmp_path) == ("gradle", './gradlew test --tests "*{test_stem}"')
+
+    (tmp_path / "build.gradle").unlink()
+    (tmp_path / "build.gradle.kts").write_text("", encoding="utf-8")
+    assert detect_framework(tmp_path) == ("gradle", './gradlew test --tests "*{test_stem}"')
+
+
+def test_detect_jvm_framework_with_sources_beats_other_markers(tmp_path: Path) -> None:
+    (tmp_path / "pyproject.toml").write_text("", encoding="utf-8")
+    (tmp_path / "package.json").write_text("{}", encoding="utf-8")
+    (tmp_path / "pom.xml").write_text("", encoding="utf-8")
+    (tmp_path / "src/main/java/com/example/Calc.java").parent.mkdir(parents=True)
+    (tmp_path / "src/main/java/com/example/Calc.java").write_text("", encoding="utf-8")
+
+    assert detect_framework(tmp_path) == ("maven", "mvn test -Dtest={test_stem}")
+
+
+def test_detect_jvm_framework_without_sources_is_last_resort(tmp_path: Path) -> None:
+    (tmp_path / "pyproject.toml").write_text("", encoding="utf-8")
+    (tmp_path / "pom.xml").write_text("", encoding="utf-8")
+    assert detect_framework(tmp_path) == ("pytest", "pytest {test_path}")
+
+    (tmp_path / "pyproject.toml").unlink()
+    assert detect_framework(tmp_path) == ("maven", "mvn test -Dtest={test_stem}")
+
+
+def test_detect_jvm_framework_supports_module_sources_and_gradle_kts(tmp_path: Path) -> None:
+    (tmp_path / "package.json").write_text("{}", encoding="utf-8")
+    (tmp_path / "build.gradle.kts").write_text("", encoding="utf-8")
+    (tmp_path / "service/src/main/kotlin/com/example/Calc.kt").parent.mkdir(parents=True)
+    (tmp_path / "service/src/main/kotlin/com/example/Calc.kt").write_text("", encoding="utf-8")
+
+    assert detect_framework(tmp_path) == ("gradle", './gradlew test --tests "*{test_stem}"')
+
+
+def test_detect_maven_precedes_gradle_when_both_have_sources(tmp_path: Path) -> None:
+    (tmp_path / "pom.xml").write_text("", encoding="utf-8")
+    (tmp_path / "build.gradle").write_text("", encoding="utf-8")
+    (tmp_path / "src/main/java/com/example/Calc.java").parent.mkdir(parents=True)
+    (tmp_path / "src/main/java/com/example/Calc.java").write_text("", encoding="utf-8")
+
+    assert detect_framework(tmp_path) == ("maven", "mvn test -Dtest={test_stem}")
+
+
+def test_detect_jvm_with_sources_precedes_composer(tmp_path: Path) -> None:
+    (tmp_path / "composer.json").write_text(
+        json.dumps({"require-dev": {"pestphp/pest": "^3.0"}}),
+        encoding="utf-8",
+    )
+    (tmp_path / "pom.xml").write_text("", encoding="utf-8")
+    (tmp_path / "src/main/java/com/example/Calc.java").parent.mkdir(parents=True)
+    (tmp_path / "src/main/java/com/example/Calc.java").write_text("", encoding="utf-8")
+
+    assert detect_framework(tmp_path) == ("maven", "mvn test -Dtest={test_stem}")

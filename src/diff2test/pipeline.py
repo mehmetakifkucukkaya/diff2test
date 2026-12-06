@@ -1,6 +1,7 @@
 """End-to-end test generation pipeline shared by CLI and GitHub Actions."""
 
 import logging
+from collections.abc import Callable
 from pathlib import Path
 
 from diff2test.context_builder import build_context, build_mutation_strengthening_prompt
@@ -18,6 +19,20 @@ from diff2test.runner import (
 
 logger = logging.getLogger(__name__)
 
+_JVM_LANGUAGES = frozenset({"java", "kotlin"})
+_JVM_FRAMEWORKS = frozenset({"maven", "gradle"})
+
+
+def _filter_language_family(
+    changes: list[FileChange],
+    framework: str | None,
+) -> list[FileChange]:
+    if framework in _JVM_FRAMEWORKS:
+        return [change for change in changes if change.language in _JVM_LANGUAGES]
+    if framework and framework != "generic":
+        return [change for change in changes if change.language not in _JVM_LANGUAGES]
+    return changes
+
 
 def collect_changes(
     repo_root: Path,
@@ -29,34 +44,38 @@ def collect_changes(
     diff_text = get_diff(repo_root, cfg.base_ref, head_ref)
     parsed = parse_diff(diff_text)
     filtered = filter_changes(parsed, cfg)
-    return enrich_with_symbols(repo_root, filtered)
+    family_filtered = _filter_language_family(filtered, cfg.framework)
+    return enrich_with_symbols(repo_root, family_filtered)
 
 
 def _command_ignores_test_path(cfg: Config) -> bool:
     """Return True when the test command cannot isolate a single generated test file.
 
     Commands such as ``go test ./...`` or ``cargo test`` always run the whole suite, so a
-    pre-existing failure would mark every generated test as failing.
+    pre-existing failure would mark every generated test as failing. Commands that select a
+    single test through ``{test_path}`` or ``{test_stem}`` are considered isolating.
     """
-    return bool(cfg.test_command) and "{test_path}" not in cfg.test_command
+    if not cfg.test_command:
+        return False
+    return "{test_path}" not in cfg.test_command and "{test_stem}" not in cfg.test_command
 
 
 def _baseline_failure_results(
     repo_root: Path,
     changes: list[FileChange],
     cfg: Config,
-    profile: Profile,
+    profile_for: Callable[[FileChange], Profile],
     exit_code: int,
     output: str,
 ) -> list[GenerationResult]:
     """Build failed results explaining that the suite was already red before generation."""
     detail = (
-        f"Test command '{cfg.test_command}' ignores {{test_path}} and already fails "
+        f"Test command '{cfg.test_command}' ignores {{test_path}}/{{test_stem}} and already fails "
         f"(exit {exit_code}) before any generated test is written."
     )
     results: list[GenerationResult] = []
     for change in changes:
-        ctx = build_context(repo_root, change, cfg, profile=profile)
+        ctx = build_context(repo_root, change, cfg, profile=profile_for(change))
         results.append(
             GenerationResult(
                 source_path=change.path,
@@ -144,15 +163,23 @@ def run_pipeline(
     if not changes:
         return []
 
-    profile = (
+    explicit_profile = (
         load_profile(cfg.profile, repo_root=repo_root)
         if cfg.profile and cfg.profile != "auto"
-        else select_profile(cfg.framework, repo_root=repo_root)
+        else None
     )
+
+    def profile_for(change: FileChange) -> Profile:
+        return explicit_profile or select_profile(
+            cfg.framework,
+            repo_root=repo_root,
+            language=change.language,
+        )
 
     if dry_run:
         dry_results: list[GenerationResult] = []
         for change in changes:
+            profile = profile_for(change)
             ctx = build_context(repo_root, change, cfg, profile=profile)
             dry_results.append(
                 GenerationResult(
@@ -169,14 +196,14 @@ def run_pipeline(
         baseline_code, baseline_out = run_tests(repo_root, None, cfg)
         if baseline_code != 0:
             logger.warning(
-                "Test command %r ignores {test_path} and already fails (exit %d); "
-                "skipping generation for %d file(s).",
+                "Test command %r cannot isolate a single test file and already fails "
+                "(exit %d); skipping generation for %d file(s).",
                 cfg.test_command,
                 baseline_code,
                 len(changes),
             )
             results = _baseline_failure_results(
-                repo_root, changes, cfg, profile, baseline_code, baseline_out
+                repo_root, changes, cfg, profile_for, baseline_code, baseline_out
             )
             write_report(repo_root, results, report_path=report_path)
             return results
@@ -184,6 +211,7 @@ def run_pipeline(
     llm = client if client is not None else create_client(cfg)
     results: list[GenerationResult] = []
     for change in changes:
+        profile = profile_for(change)
         ctx = build_context(repo_root, change, cfg, profile=profile)
         result = generate_with_healing(
             repo_root,

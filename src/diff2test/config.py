@@ -1,5 +1,6 @@
 """Configuration loading and test framework auto-detection."""
 
+import contextlib
 import json
 import logging
 import os
@@ -112,6 +113,12 @@ _NPM_CMD = "npm test -- {test_path}"
 _PEST_CMD = "vendor/bin/pest {test_path}"
 _PHPUNIT_CMD = "vendor/bin/phpunit {test_path}"
 
+_JVM_FRAMEWORKS: tuple[tuple[tuple[str, ...], str, str], ...] = (
+    (("pom.xml",), "maven", "mvn test -Dtest={test_stem}"),
+    (("build.gradle", "build.gradle.kts"), "gradle", './gradlew test --tests "*{test_stem}"'),
+)
+_JVM_EXTENSIONS = (".java", ".kt")
+
 
 class ConfigError(ValueError):
     """Raised when diff2test configuration is invalid."""
@@ -186,8 +193,34 @@ def _detect_php_framework(repo_root: Path) -> tuple[str, str] | None:
     return None
 
 
+def _detect_jvm_framework(repo_root: Path) -> tuple[str, str] | None:
+    for markers, framework, command in _JVM_FRAMEWORKS:
+        if any((repo_root / marker).is_file() for marker in markers):
+            return framework, command
+    return None
+
+
+def _has_jvm_sources(repo_root: Path) -> bool:
+    source_roots = [repo_root / "src" / "main"]
+    with contextlib.suppress(OSError):
+        source_roots.extend(
+            child / "src" / "main"
+            for child in repo_root.iterdir()
+            if child.is_dir() and (child / "src" / "main").is_dir()
+        )
+    for source_root in source_roots:
+        for extension in _JVM_EXTENSIONS:
+            if next(source_root.rglob(f"*{extension}"), None) is not None:
+                return True
+    return False
+
+
 def detect_framework(repo_root: Path) -> tuple[str, str] | None:
     """Detect the test framework and default command from marker files in ``repo_root``."""
+    jvm_framework = _detect_jvm_framework(repo_root)
+    if jvm_framework is not None and _has_jvm_sources(repo_root):
+        return jvm_framework
+
     if (repo_root / "composer.json").is_file():
         php_framework = _detect_php_framework(repo_root)
         if php_framework is not None:
@@ -198,7 +231,8 @@ def detect_framework(repo_root: Path) -> tuple[str, str] | None:
             if framework == "npm":
                 return _detect_js_framework(repo_root)
             return framework, command
-    return None
+
+    return jvm_framework
 
 
 def _validate_positive_int(key: str, value: Any) -> int:

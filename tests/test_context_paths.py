@@ -4,10 +4,24 @@ from pathlib import Path
 
 from diff2test.context_builder import resolve_test_path
 from diff2test.models import FileChange
+from diff2test.profiles import Profile
 
 
 def _change(path: str, language: str) -> FileChange:
     return FileChange(path=path, status="M", language=language)
+
+
+def _jvm_profile(language: str) -> Profile:
+    return Profile(
+        name=f"{language}-junit5",
+        language=language,
+        framework="junit5",
+        test_dir=f"src/test/{language}",
+        test_file_pattern="{stem}Test" + (".java" if language == "java" else ".kt"),
+        example_globs=(),
+        instructions="",
+        forbidden_patterns=(),
+    )
 
 
 def test_resolve_test_path_languages(tmp_path: Path) -> None:
@@ -206,3 +220,74 @@ def test_resolve_test_path_php_avoids_collisions(tmp_path: Path) -> None:
     )
 
     assert resolved.as_posix() == "tests/Services/Invoice_diff2testTest.php"
+
+
+def test_resolve_test_path_java_and_kotlin_standard_layouts(tmp_path: Path) -> None:
+    java_change = _change("src/main/java/com/example/Calc.java", "java")
+    kotlin_change = _change("src/main/kotlin/com/example/Calc.kt", "kotlin")
+
+    assert (
+        resolve_test_path(
+            tmp_path,
+            java_change,
+            "maven",
+            profile=_jvm_profile("java"),
+        ).as_posix()
+        == "src/test/java/com/example/CalcTest.java"
+    )
+    assert (
+        resolve_test_path(
+            tmp_path,
+            kotlin_change,
+            "gradle",
+            profile=_jvm_profile("kotlin"),
+        ).as_posix()
+        == "src/test/kotlin/com/example/CalcTest.kt"
+    )
+
+
+def test_resolve_test_path_jvm_preserves_module_prefix(tmp_path: Path) -> None:
+    change = _change("service/src/main/java/com/example/Calc.java", "java")
+    resolved = resolve_test_path(
+        tmp_path,
+        change,
+        "maven",
+        profile=_jvm_profile("java"),
+    )
+    assert resolved.as_posix() == "service/src/test/java/com/example/CalcTest.java"
+
+
+def test_resolve_explicit_jvm_profile_strips_changed_language_source_root(tmp_path: Path) -> None:
+    change = _change("service/src/main/kotlin/com/example/Calc.kt", "kotlin")
+    resolved = resolve_test_path(
+        tmp_path,
+        change,
+        "maven",
+        profile=_jvm_profile("java"),
+    )
+    assert resolved.as_posix() == "service/src/test/java/com/example/CalcTest.java"
+
+
+def test_resolve_test_path_jvm_without_src_main_uses_test_root(tmp_path: Path) -> None:
+    change = _change("com/example/Calc.kt", "kotlin")
+    resolved = resolve_test_path(
+        tmp_path,
+        change,
+        "gradle",
+        profile=_jvm_profile("kotlin"),
+    )
+    assert resolved.as_posix() == "src/test/kotlin/com/example/CalcTest.kt"
+
+
+def test_resolve_test_path_jvm_avoids_collisions(tmp_path: Path) -> None:
+    existing = tmp_path / "src" / "test" / "java" / "com" / "example" / "CalcTest.java"
+    existing.parent.mkdir(parents=True)
+    existing.write_text("class CalcTest {}\n", encoding="utf-8")
+
+    resolved = resolve_test_path(
+        tmp_path,
+        _change("src/main/java/com/example/Calc.java", "java"),
+        "maven",
+        profile=_jvm_profile("java"),
+    )
+    assert resolved.as_posix() == "src/test/java/com/example/Calc_diff2testTest.java"

@@ -9,7 +9,17 @@ from typing import Any
 logger = logging.getLogger(__name__)
 
 _TS_CONTAINER_TYPES = frozenset(
-    {"class_declaration", "class_definition", "struct_item", "impl_item"}
+    {
+        "class_declaration",
+        "class_definition",
+        "struct_item",
+        "impl_item",
+        "interface_declaration",
+        "enum_declaration",
+        "record_declaration",
+        "object_declaration",
+        "annotation_type_declaration",
+    }
 )
 _TS_FUNCTION_TYPES = frozenset(
     {
@@ -19,6 +29,7 @@ _TS_FUNCTION_TYPES = frozenset(
         "method_declaration",
         "method_definition",
         "method_signature",
+        "constructor_declaration",
     }
 )
 _TS_FUNC_VALUE_TYPES = frozenset({"arrow_function", "function_expression", "function"})
@@ -49,6 +60,34 @@ _NON_PYTHON_PATTERNS: dict[str, tuple[re.Pattern[str], ...]] = {
             r"function\s+&?\s*([A-Za-z_]\w*)\s*\(",
         ),
         re.compile(r"^\s*(?:(?:abstract|final|readonly)\s+)*class\s+([A-Za-z_]\w*)\b"),
+    ),
+    "java": (
+        re.compile(
+            r"^\s*(?:(?:public|protected|private|static|final|abstract|sealed|non-sealed|strictfp)\s+)*"
+            r"(?:class|interface|enum|record|@interface)\s+([A-Za-z_]\w*)\b",
+        ),
+        re.compile(
+            r"^\s*(?!return\b|throw\b|new\b|if\b|for\b|while\b|switch\b|catch\b|else\b|do\b|try\b)"
+            r"(?:(?:public|protected|private|static|final|abstract|synchronized|native|default|strictfp)\s+)*"
+            r"(?:<[^>]+>\s+)?"
+            r"(?:[\w$.\[\]<>?,]+\s+)+([A-Za-z_]\w*)\s*\([^;{}]*\)\s*"
+            r"(?:throws\s+[\w$.,\s]+)?\{?\s*$",
+        ),
+        re.compile(
+            r"^\s*(?:(?:public|protected|private)\s+)?([A-Z][A-Za-z0-9_]*)\s*\([^;{}]*\)\s*"
+            r"(?:throws\s+[\w$.,\s]+)?\{",
+        ),
+    ),
+    "kotlin": (
+        re.compile(
+            r"^\s*(?:(?:data|sealed|open|abstract|final|enum|annotation|inner|value|companion)\s+)*"
+            r"(?:class|interface|object)\s+([A-Za-z_]\w*)\b",
+        ),
+        re.compile(
+            r"^\s*(?:(?:public|private|protected|internal|open|override|suspend|inline|tailrec|"
+            r"operator|infix|external|actual|expect|const)\s+)*"
+            r"fun\s+(?:<[^>]+>\s*)?(?:[\w.]+\.)?([A-Za-z_]\w*)\s*\(",
+        ),
     ),
 }
 

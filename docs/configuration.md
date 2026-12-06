@@ -7,7 +7,7 @@
 1. **CLI flags / GitHub Action `with:` inputs** (when explicitly provided)
 2. **Environment variables** (`DIFF2TEST_*`)
 3. **`.diff2test.yml`** at the repository root
-4. **Framework auto-detection** (`pyproject.toml`, `pubspec.yaml`, `package.json`, `composer.json`, `go.mod`, `Cargo.toml`)
+4. **Framework auto-detection** (`pyproject.toml`, `pubspec.yaml`, `package.json`, `composer.json`, `go.mod`, `Cargo.toml`, `pom.xml`, `build.gradle`, `build.gradle.kts`)
 5. **Built-in defaults**
 
 ---
@@ -16,8 +16,8 @@
 
 | Key | Type | Default | Description |
 |---|---|---|---|
-| `test_command` | `string \| null` | Auto-detected | Command template with `{test_path}` placeholder (e.g., `pytest {test_path} -q`). Quotes are honoured and stripped; backslashes stay literal, so Windows paths such as `C:\proj\.venv\Scripts\pytest.exe` work, but POSIX backslash escaping (`\ `, `\"`) does not — quote the argument instead. |
-| `framework` | `string \| null` | Auto-detected | Test framework (`pytest`, `flutter`, `vitest`, `jest`, `npm`, `go`, `cargo`, `phpunit`, `pest`). |
+| `test_command` | `string \| null` | Auto-detected | Command template with `{test_path}` and `{test_stem}` placeholders (e.g., `pytest {test_path} -q`, `mvn test -Dtest={test_stem}`). Quotes are honoured and stripped; backslashes stay literal, so Windows paths such as `C:\proj\.venv\Scripts\pytest.exe` work, but POSIX backslash escaping (`\ `, `\"`) does not — quote the argument instead. |
+| `framework` | `string \| null` | Auto-detected | Test framework (`pytest`, `flutter`, `vitest`, `jest`, `npm`, `go`, `cargo`, `phpunit`, `pest`, `maven`, `gradle`). |
 | `profile` | `string` | `auto` | Profile name (`auto` selects based on framework; set `generic` explicitly to force `generic`). |
 | `provider` | `string` | `github` | LLM provider (`github`, `openai`, `anthropic`, `gemini`, `deepseek`, `groq`, `openrouter`, `mistral`, `ollama`, `lmstudio`, `litellm`, `openai-compatible`). |
 | `model` | `string \| null` | Provider default | Model identifier (e.g., `openai/gpt-4o-mini`, `deepseek-chat`, `qwen2.5-coder:14b`). |
@@ -35,9 +35,9 @@
 | `min_changed_line_coverage` | `int \| null` | `null` | Optional minimum changed-line coverage percentage (`0–100`) for quality gate warnings. |
 | `min_mutation_score` | `int \| null` | `null` | Optional minimum mutation score percentage (`0–100`) for quality gate warnings. |
 
-### Commands without `{test_path}`
+### Commands without `{test_path}` or `{test_stem}`
 
-When `test_command` does not contain `{test_path}` — for example the auto-detected `go test ./...` or `cargo test` — the command always runs the whole suite and cannot isolate the generated file. In that case diff2test runs the command once **before** generating anything. If that baseline already fails, generation is skipped, no LLM calls are made, and every eligible file is reported as failed with the baseline output. A green baseline proceeds normally.
+When `test_command` contains neither placeholder — for example the auto-detected `go test ./...` or `cargo test` — the command always runs the whole suite and cannot isolate the generated file. In that case diff2test runs the command once **before** generating anything. If that baseline already fails, generation is skipped, no LLM calls are made, and every eligible file is reported as failed with the baseline output. A green baseline proceeds normally.
 
 ---
 

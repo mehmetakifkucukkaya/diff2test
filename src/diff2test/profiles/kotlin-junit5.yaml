@@ -1,0 +1,18 @@
+name: kotlin-junit5
+language: kotlin
+framework: junit5
+test_dir: src/test/kotlin
+test_file_pattern: "{stem}Test.kt"
+example_globs:
+  - "src/test/kotlin/**/*Test.kt"
+instructions: |
+  Write idiomatic JUnit 5 tests for Kotlin using org.junit.jupiter.api.Test and
+  org.junit.jupiter.api.Assertions. Use assertEquals, assertTrue, assertThrows, and
+  related assertions for concrete behavior and error cases. Keep the same package
+  declaration as the source file and import only symbols that exist in the source.
+  Follow Kotlin naming conventions and the project's existing test style.
+forbidden_patterns:
+  - "@Disabled"
+  - "assertTrue(true)"
+  - "assertEquals(true, true)"
+min_assertions: 1

@@ -64,6 +64,52 @@ final class InvoiceService {
     )
 
 
+def test_extract_java_class_and_method_symbols() -> None:
+    code = """package com.example;
+
+public final class Calculator {
+    public int add(int a, int b) {
+        return a + b;
+    }
+}
+"""
+    assert extract_changed_symbols(code, {4}, "java") == ("add",)
+    assert extract_changed_symbols(code, {3}, "java") == ("Calculator",)
+
+    record_code = "public record Point(int x, int y) {}\n"
+    assert extract_changed_symbols(record_code, {1}, "java") == ("Point",)
+
+
+def test_extract_kotlin_class_and_function_symbols() -> None:
+    code = """package com.example
+
+class Calculator {
+    fun add(a: Int, b: Int): Int {
+        return a + b
+    }
+}
+"""
+    assert extract_changed_symbols(code, {4}, "kotlin") == ("add",)
+    assert extract_changed_symbols(code, {3}, "kotlin") == ("Calculator",)
+
+    object_code = "object Singleton {\n    fun value(): Int = 1\n}\n"
+    assert extract_changed_symbols(object_code, {2}, "kotlin") == ("value",)
+
+
+def test_extract_jvm_ignores_control_flow_and_calls() -> None:
+    java_code = """class Service {
+    void run() {
+        if (ready) {
+            return;
+        }
+        helper();
+    }
+}
+"""
+    assert extract_changed_symbols(java_code, {4}, "java") == ("run",)
+    assert extract_changed_symbols(java_code, {6}, "java") == ("run",)
+
+
 def test_enrich_with_symbols_reads_repo_file(tmp_path: Path) -> None:
     src_dir = tmp_path / "src"
     src_dir.mkdir()
@@ -171,6 +217,37 @@ def test_treesitter_extraction_nested_arrow_and_rust_impl(
 
     monkeypatch.setattr(symbols_mod, "_get_treesitter_parser", lambda _lang: _RustParser())
     assert extract_changed_symbols("dummy", {2}, "rust") == ("Engine.run",)
+
+
+def test_treesitter_extraction_java_and_kotlin_containers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    method_name = _FakeNode("identifier", 1, 1, text=b"add")
+    method_node = _FakeNode(
+        "method_declaration",
+        1,
+        3,
+        fields={"name": method_name},
+    )
+    class_name = _FakeNode("identifier", 0, 0, text=b"Calculator")
+    class_node = _FakeNode(
+        "class_declaration",
+        0,
+        4,
+        children=(method_node,),
+        fields={"name": class_name},
+    )
+    root = _FakeNode("program", 0, 4, children=(class_node,))
+
+    class _FakeTree:
+        root_node = root
+
+    class _FakeParser:
+        def parse(self, _src: bytes) -> _FakeTree:
+            return _FakeTree()
+
+    monkeypatch.setattr(symbols_mod, "_get_treesitter_parser", lambda _lang: _FakeParser())
+    assert extract_changed_symbols("dummy", {2}, "java") == ("Calculator.add",)
 
 
 def test_treesitter_unavailable_or_failing_falls_back_to_regex(
