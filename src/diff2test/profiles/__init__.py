@@ -7,6 +7,8 @@ from typing import Any
 
 import yaml
 
+from diff2test.models import JVM_FRAMEWORKS
+
 _FRAMEWORK_TO_PROFILE: dict[str, str] = {
     "cargo": "rust-cargo",
     "flutter": "dart-flutter",
@@ -19,8 +21,6 @@ _FRAMEWORK_TO_PROFILE: dict[str, str] = {
     "pytest": "python-fastapi",
     "vitest": "typescript-vitest",
 }
-
-_JVM_FRAMEWORKS = frozenset({"maven", "gradle"})
 
 _REQUIRED_STR_FIELDS = (
     "name",
@@ -137,7 +137,7 @@ def select_profile(
     language: str | None = None,
 ) -> Profile:
     """Select the best matching profile for ``framework`` and optional ``language``."""
-    if framework in _JVM_FRAMEWORKS and language == "kotlin":
+    if framework in JVM_FRAMEWORKS and language == "kotlin":
         profile_name = "kotlin-junit5"
     else:
         profile_name = _FRAMEWORK_TO_PROFILE.get(framework or "", "generic")

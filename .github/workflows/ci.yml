@@ -46,4 +46,4 @@ jobs:
       - name: Install package and dev dependencies
         run: python -m pip install -e ".[dev]"
       - name: Run tests with coverage
-        run: pytest --cov=diff2test
+        run: pytest --cov=diff2test --cov-fail-under=80

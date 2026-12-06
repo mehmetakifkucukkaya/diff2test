@@ -6,6 +6,7 @@ from pathlib import Path, PurePosixPath
 import yaml
 
 from diff2test.models import (
+    JVM_LANGUAGES,
     Attempt,
     Config,
     FileChange,
@@ -47,7 +48,7 @@ def _strip_source_root(posix_path: str, language: str) -> PurePosixPath:
         and parts[0] == "src"
     ):
         return PurePosixPath(*parts[1:])
-    if language in {"java", "kotlin"}:
+    if language in JVM_LANGUAGES:
         for idx in range(len(parts) - 2):
             if parts[idx] == "src" and parts[idx + 1] == "main" and parts[idx + 2] == language:
                 return PurePosixPath(*parts[idx + 3 :])
@@ -133,7 +134,7 @@ def _base_test_parts(
             PurePosixPath("tests") / parent if str(parent) != "." else PurePosixPath("tests")
         )
         return test_parent, stem, "Test.php"
-    if lang in {"java", "kotlin"}:
+    if lang in JVM_LANGUAGES:
         parts = list(PurePosixPath(change.path.replace("\\", "/")).parts)
         test_parent = PurePosixPath(*_jvm_test_parent_parts(parts, lang))
         default_ext = ".java" if lang == "java" else ".kt"
@@ -153,7 +154,7 @@ def _resolve_profile_dir(
         return parent
 
     if (
-        profile.language in {"java", "kotlin"}
+        profile.language in JVM_LANGUAGES
         and profile.test_dir.strip("/") == f"src/test/{profile.language}"
     ):
         parts = list(PurePosixPath(change.path.replace("\\", "/")).parts)

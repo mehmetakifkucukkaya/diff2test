@@ -186,14 +186,26 @@ _LANG_TEST_FUNC_RE: dict[str, re.Pattern[str]] = {
     ),
 }
 
+_JUNIT_ASSERTION_RE = re.compile(r"\bassert[A-Z]\w*\s*\(|\bassert\s*[\({]")
+_KOTLIN_ASSERTION_RE = re.compile(
+    # JUnit 5 / kotlin.test assertion functions: assertEquals(...), assertThrows(...), assert { }
+    r"\bassert[A-Z]\w*\s*\(|\bassert\s*[\({]"
+    # kotlin.test expect(...) / expectNull(...)
+    r"|\bexpect(?:Null)?\s*\("
+    # kotest member matchers: value.shouldBe(expected)
+    r"|\.\s*should[A-Z]\w*\s*\("
+    # kotest infix matchers: value shouldBe expected (not a method declaration or import)
+    r"|(?<![\w.$])\bshould[A-Z]\w*\b(?!\s*\()"
+)
+
 _LANG_ASSERTION_RE: dict[str, re.Pattern[str]] = {
     "dart": re.compile(r"\b(?:expect(?:Later)?|verify(?:Never|InOrder|NoMoreInteractions)?)\s*\("),
     "typescript": re.compile(r"\b(?:expect\s*\(|assert\.)"),
     "javascript": re.compile(r"\b(?:expect\s*\(|assert\.)"),
     "go": re.compile(r"\bt\.(?:Error|Errorf|Fatal|Fatalf|Fail)\b|\bassert\."),
     "rust": re.compile(r"\bassert(?:_eq|_ne)?!\s*\("),
-    "java": re.compile(r"\bassert[A-Z]\w*\s*\("),
-    "kotlin": re.compile(r"\bassert[A-Z]\w*\s*\("),
+    "java": _JUNIT_ASSERTION_RE,
+    "kotlin": _KOTLIN_ASSERTION_RE,
     "php": re.compile(
         r"\b(?:assert[A-Za-z_]\w*|expect(?:Exception)?)\s*\(",
         re.IGNORECASE,

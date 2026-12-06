@@ -13,6 +13,7 @@ instructions: |
   Follow Kotlin naming conventions and the project's existing test style.
 forbidden_patterns:
   - "@Disabled"
+  - "@Ignore"
   - "assertTrue(true)"
   - "assertEquals(true, true)"
 min_assertions: 1

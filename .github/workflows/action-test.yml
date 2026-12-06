@@ -69,6 +69,9 @@ jobs:
           DIFF2TEST_EVENT_PATH: /tmp/event.json
           DIFF2TEST_REPOSITORY: owner/fixture
           DIFF2TEST_SKIP_GITHUB_API: "1"
+          # The self-test must never trip the CI loop guard, even when the workflow
+          # run itself was triggered by github-actions[bot] (for example release PRs).
+          GITHUB_ACTOR: fixture-user
           DIFF2TEST_FAKE_LLM_RESPONSE: |
             ```python
             from src.calc import add

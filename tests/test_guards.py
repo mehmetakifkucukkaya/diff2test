@@ -1,5 +1,6 @@
 """Unit tests for hollow-test and assertion-deletion guards."""
 
+from diff2test.profiles import load_profile
 from diff2test.runner import check_guards, count_assertions
 
 
@@ -94,6 +95,84 @@ def test_count_junit5_parameterized_annotations() -> None:
         code = f"{annotation}\nvoid testCase() {{\n    assertEquals(1, 1);\n}}\n"
         assert count_assertions(code, "java") == (1, 1)
         assert check_guards(code, None, "java") == []
+
+
+def test_count_kotlin_test_assert_and_kotest_matchers() -> None:
+    kotlin_test_code = """
+import kotlin.test.Test
+import kotlin.test.assert
+
+class CalculatorTest {
+    @Test
+    fun adds() {
+        assert(1 + 2 == 3)
+    }
+}
+"""
+    assert count_assertions(kotlin_test_code, "kotlin") == (1, 1)
+    assert check_guards(kotlin_test_code, None, "kotlin") == []
+
+    kotest_code = """
+import io.kotest.core.spec.style.StringSpec
+import io.kotest.matchers.shouldBe
+
+class CalculatorSpec : StringSpec({
+    "adds values" {
+        Calculator().add(1, 2) shouldBe 3
+    }
+})
+"""
+    assert count_assertions(kotest_code, "kotlin")[1] == 1
+
+    kotest_member_code = """
+import io.kotest.core.spec.style.StringSpec
+
+class CalculatorSpec : StringSpec({
+    "adds values" {
+        Calculator().add(1, 2).shouldBe(3)
+    }
+})
+"""
+    assert count_assertions(kotest_member_code, "kotlin")[1] == 1
+
+
+def test_kotlin_test_method_names_are_not_counted_as_assertions() -> None:
+    hollow = """
+import org.junit.jupiter.api.Test
+
+class CalculatorTest {
+    @Test
+    fun shouldAddValues() {
+        Calculator().add(1, 2)
+    }
+}
+"""
+    assert count_assertions(hollow, "kotlin") == (1, 0)
+    assert any("below minimum" in v for v in check_guards(hollow, None, "kotlin"))
+
+
+def test_junit5_profiles_reject_junit4_ignore_annotation() -> None:
+    ignored = """
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.Assertions.assertEquals
+
+class CalculatorTest {
+    @Test
+    @Ignore
+    fun adds() {
+        assertEquals(3, 1 + 2)
+    }
+}
+"""
+    for profile_name, language in (("java-junit5", "java"), ("kotlin-junit5", "kotlin")):
+        profile = load_profile(profile_name)
+        violations = check_guards(
+            ignored,
+            None,
+            language,
+            forbidden_patterns=profile.forbidden_patterns,
+        )
+        assert any("@Ignore" in violation for violation in violations)
 
 
 def test_check_guards_rejects_empty_syntax_error_and_hollow_tests() -> None:

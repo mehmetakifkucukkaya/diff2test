@@ -1,6 +1,7 @@
 """Unit tests for test framework auto-detection."""
 
 import json
+import logging
 from pathlib import Path
 
 import pytest
@@ -236,6 +237,37 @@ def test_detect_jvm_framework_with_sources_beats_other_markers(tmp_path: Path) -
     (tmp_path / "src/main/java/com/example/Calc.java").write_text("", encoding="utf-8")
 
     assert detect_framework(tmp_path) == ("maven", "mvn test -Dtest={test_stem}")
+
+
+def test_detect_jvm_framework_warns_about_ignored_markers(
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    (tmp_path / "package.json").write_text("{}", encoding="utf-8")
+    (tmp_path / "pom.xml").write_text("", encoding="utf-8")
+    (tmp_path / "src/main/java/com/example/Calc.java").parent.mkdir(parents=True)
+    (tmp_path / "src/main/java/com/example/Calc.java").write_text("", encoding="utf-8")
+
+    with caplog.at_level(logging.WARNING, logger="diff2test.config"):
+        detected = detect_framework(tmp_path)
+
+    assert detected == ("maven", "mvn test -Dtest={test_stem}")
+    assert "package.json" in caplog.text
+    assert ".diff2test.yml" in caplog.text
+
+
+def test_detect_jvm_framework_without_sources_does_not_warn(
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    (tmp_path / "pyproject.toml").write_text("", encoding="utf-8")
+    (tmp_path / "pom.xml").write_text("", encoding="utf-8")
+
+    with caplog.at_level(logging.WARNING, logger="diff2test.config"):
+        detected = detect_framework(tmp_path)
+
+    assert detected == ("pytest", "pytest {test_path}")
+    assert caplog.text == ""
 
 
 def test_detect_jvm_framework_without_sources_is_last_resort(tmp_path: Path) -> None:
