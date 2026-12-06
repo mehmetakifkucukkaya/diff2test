@@ -45,6 +45,7 @@ jobs:
           {
             "action": "synchronize",
             "number": 1,
+            "sender": {"login": "fixture-user"},
             "pull_request": {
               "number": 1,
               "base": {"ref": "main", "sha": "base123"},
@@ -69,9 +70,9 @@ jobs:
           DIFF2TEST_EVENT_PATH: /tmp/event.json
           DIFF2TEST_REPOSITORY: owner/fixture
           DIFF2TEST_SKIP_GITHUB_API: "1"
-          # The self-test must never trip the CI loop guard, even when the workflow
-          # run itself was triggered by github-actions[bot] (for example release PRs).
-          GITHUB_ACTOR: fixture-user
+          # The loop guard reads the actor from the event payload (see the "sender" field
+          # above). GITHUB_ACTOR cannot be overridden from a workflow step because GitHub
+          # ignores changes to GITHUB_* default environment variables.
           DIFF2TEST_FAKE_LLM_RESPONSE: |
             ```python
             from src.calc import add

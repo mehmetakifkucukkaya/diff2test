@@ -186,3 +186,77 @@ def test_should_skip_on_pull_request_synchronize_scenarios(tmp_path: Path) -> No
     )
     skip_trailer, _ = _load_sync_pr("octocat")
     assert skip_trailer is True
+
+
+def test_load_pr_context_prefers_payload_sender_over_github_actor(tmp_path: Path) -> None:
+    """GitHub ignores GITHUB_* overrides, so the payload sender must win.
+
+    The action self-test relies on this: its workflow run may be triggered by
+    github-actions[bot] while the fixture payload declares a normal user.
+    """
+    repo = _init_repo_with_commit(tmp_path)
+    event_path = tmp_path / "event.json"
+    event_path.write_text(
+        json.dumps(
+            {
+                "action": "synchronize",
+                "number": 42,
+                "sender": {"login": "fixture-user"},
+                "pull_request": {
+                    "number": 42,
+                    "base": {"ref": "main", "sha": "base123"},
+                    "head": {
+                        "ref": "feat/demo",
+                        "sha": "head456",
+                        "repo": {"full_name": "owner/repo"},
+                    },
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    pr = load_pr_context(
+        environ={
+            "GITHUB_EVENT_PATH": str(event_path),
+            "GITHUB_REPOSITORY": "owner/repo",
+            "GITHUB_TOKEN": "tok",
+            "GITHUB_ACTOR": "github-actions[bot]",
+        }
+    )
+
+    assert pr.actor == "fixture-user"
+    assert should_skip(actor=pr.actor, repo_root=repo, head_sha=pr.head_sha) == (False, "")
+
+
+def test_load_pr_context_falls_back_to_github_actor_without_sender(tmp_path: Path) -> None:
+    event_path = tmp_path / "event.json"
+    event_path.write_text(
+        json.dumps(
+            {
+                "action": "synchronize",
+                "number": 42,
+                "pull_request": {
+                    "number": 42,
+                    "base": {"ref": "main", "sha": "base123"},
+                    "head": {
+                        "ref": "feat/demo",
+                        "sha": "head456",
+                        "repo": {"full_name": "owner/repo"},
+                    },
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    pr = load_pr_context(
+        environ={
+            "GITHUB_EVENT_PATH": str(event_path),
+            "GITHUB_REPOSITORY": "owner/repo",
+            "GITHUB_TOKEN": "tok",
+            "GITHUB_ACTOR": "github-actions[bot]",
+        }
+    )
+
+    assert pr.actor == "github-actions[bot]"
