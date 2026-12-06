@@ -136,6 +136,44 @@ class CalculatorSpec : StringSpec({
     assert count_assertions(kotest_member_code, "kotlin")[1] == 1
 
 
+def test_kotest_spec_blocks_count_as_test_functions() -> None:
+    kotest_code = """
+import io.kotest.core.spec.style.StringSpec
+import io.kotest.matchers.shouldBe
+
+class CalculatorSpec : StringSpec({
+    "adds values" {
+        Calculator().add(1, 2) shouldBe 3
+    }
+})
+"""
+    assert count_assertions(kotest_code, "kotlin") == (1, 1)
+    assert check_guards(kotest_code, None, "kotlin") == []
+
+    fun_spec_code = """
+import io.kotest.core.spec.style.FunSpec
+import io.kotest.matchers.shouldBe
+
+class CalculatorSpec : FunSpec({
+    test("adds values") {
+        Calculator().add(1, 2) shouldBe 3
+    }
+})
+"""
+    assert count_assertions(fun_spec_code, "kotlin") == (1, 1)
+    assert check_guards(fun_spec_code, None, "kotlin") == []
+
+
+def test_plain_kotlin_without_spec_or_annotation_has_no_test_functions() -> None:
+    code = """
+class Calculator {
+    fun add(a: Int, b: Int): Int = a + b
+}
+"""
+    assert count_assertions(code, "kotlin") == (0, 0)
+    assert "no test functions found" in check_guards(code, None, "kotlin")
+
+
 def test_kotlin_test_method_names_are_not_counted_as_assertions() -> None:
     hollow = """
 import org.junit.jupiter.api.Test

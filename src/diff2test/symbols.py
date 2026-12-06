@@ -117,6 +117,11 @@ def _extract_python_symbols(source_code: str, changed_lines: set[int]) -> tuple[
                     name = f"{class_prefix}.{child.name}" if class_prefix else child.name
                     if name not in found:
                         found.append(name)
+                    _visit(child, class_prefix=class_prefix)
+            else:
+                # Descend into try/if/with/match blocks so definitions guarded by
+                # conditionals are not silently skipped.
+                _visit(child, class_prefix=class_prefix)
 
     _visit(tree)
     return tuple(found)

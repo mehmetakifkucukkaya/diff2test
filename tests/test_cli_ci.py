@@ -237,7 +237,7 @@ def test_ci_rate_limit_posts_error_comment_and_respects_fail_on_error(
     assert res_hard.exit_code == 1
 
 
-def test_ci_rejects_invalid_mode_and_skips_pr_comment_on_empty_diff(
+def test_ci_rejects_invalid_mode_and_publishes_pr_comment_on_empty_diff(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -260,6 +260,33 @@ def test_ci_rejects_invalid_mode_and_skips_pr_comment_on_empty_diff(
     monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(gh_summary))
     monkeypatch.delenv("DIFF2TEST_SKIP_GITHUB_API", raising=False)
 
+    published: list[list[object]] = []
+
+    def _record_publish(_repo_root, _pr, results, **_kwargs):
+        published.append(list(results))
+        return "comment"
+
+    monkeypatch.setattr("diff2test.cli.publish_pr_results", _record_publish)
+
+    res = runner.invoke(app, ["ci", "--repo", str(repo)])
+    assert res.exit_code == 0, res.output
+    assert published == [[]]
+    assert "generated-count=0" in gh_output.read_text(encoding="utf-8")
+    assert "No eligible changed source files" in gh_summary.read_text(encoding="utf-8")
+
+
+def test_ci_skips_pr_comment_on_dry_run(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    repo = _make_pr_repo(tmp_path)
+    event_path = _write_event(tmp_path)
+    monkeypatch.setenv("GITHUB_EVENT_PATH", str(event_path))
+    monkeypatch.setenv("GITHUB_REPOSITORY", "owner/repo")
+    monkeypatch.setenv("GITHUB_TOKEN", "tok")
+    monkeypatch.setenv("GITHUB_ACTOR", "octocat")
+    monkeypatch.delenv("DIFF2TEST_SKIP_GITHUB_API", raising=False)
+
     called_publish = False
 
     def _fail_if_published(*_args, **_kwargs):
@@ -269,8 +296,6 @@ def test_ci_rejects_invalid_mode_and_skips_pr_comment_on_empty_diff(
 
     monkeypatch.setattr("diff2test.cli.publish_pr_results", _fail_if_published)
 
-    res = runner.invoke(app, ["ci", "--repo", str(repo)])
+    res = runner.invoke(app, ["ci", "--repo", str(repo), "--dry-run"])
     assert res.exit_code == 0, res.output
     assert called_publish is False
-    assert "generated-count=0" in gh_output.read_text(encoding="utf-8")
-    assert "No eligible changed source files" in gh_summary.read_text(encoding="utf-8")

@@ -40,6 +40,25 @@ def test_github_rest_client_crud_and_errors() -> None:
         err_client.list_issue_comments("o/r", 5)
 
 
+def test_list_issue_comments_follows_pagination() -> None:
+    requested_pages: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        query = request.url.query.decode("utf-8")
+        requested_pages.append(query)
+        page = int(dict(pair.split("=", 1) for pair in query.split("&"))["page"])
+        if page == 1:
+            return httpx.Response(200, json=[{"id": i, "body": f"p1-{i}"} for i in range(100)])
+        return httpx.Response(200, json=[{"id": 999, "body": "marker"}])
+
+    client = GitHubRestClient(token="tok", transport=httpx.MockTransport(handler))
+    comments = client.list_issue_comments("o/r", 7)
+
+    assert len(comments) == 101
+    assert comments[-1] == {"id": 999, "body": "marker"}
+    assert requested_pages == ["per_page=100&page=1", "per_page=100&page=2"]
+
+
 def test_post_or_update_comment_upserts_single_comment() -> None:
     from diff2test.github_api import COMMENT_MARKER, post_or_update_comment
     from diff2test.models import Attempt, GenerationResult, PRContext

@@ -397,7 +397,7 @@ def ci(
         newline="\n",
     )
 
-    if results and not dry_run and not os.environ.get("DIFF2TEST_SKIP_GITHUB_API"):
+    if not dry_run and not os.environ.get("DIFF2TEST_SKIP_GITHUB_API"):
         try:
             publish_pr_results(repo_root, pr, results, mode=mode)
         except GitHubAPIError as exc:

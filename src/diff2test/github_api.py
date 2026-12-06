@@ -209,11 +209,20 @@ class GitHubRestClient:
         return response.json()
 
     def list_issue_comments(self, repo: str, pr_number: int) -> list[dict[str, Any]]:
-        """Return comments on PR ``pr_number`` in ``repo``."""
-        data = self._request("GET", f"/repos/{repo}/issues/{pr_number}/comments?per_page=100")
-        if not isinstance(data, list):
-            raise GitHubAPIError("Unexpected response from GitHub list comments API.")
-        return data
+        """Return all comments on PR ``pr_number`` in ``repo``, following pagination."""
+        comments: list[dict[str, Any]] = []
+        page = 1
+        while True:
+            data = self._request(
+                "GET",
+                f"/repos/{repo}/issues/{pr_number}/comments?per_page=100&page={page}",
+            )
+            if not isinstance(data, list):
+                raise GitHubAPIError("Unexpected response from GitHub list comments API.")
+            comments.extend(data)
+            if len(data) < 100:
+                return comments
+            page += 1
 
     def create_issue_comment(self, repo: str, pr_number: int, body: str) -> dict[str, Any]:
         """Create a new comment on PR ``pr_number``."""

@@ -213,6 +213,27 @@ _LANG_ASSERTION_RE: dict[str, re.Pattern[str]] = {
 }
 
 
+_KOTEST_SPEC_RE = re.compile(r":\s*[A-Za-z_]\w*Spec\s*\(")
+_KOTEST_TEST_BLOCK_RE = re.compile(
+    r"\b(?:test|it|describe|context|given|when|then|should)\s*\(\s*[\"'`]"
+    r"|^\s*[\"'`][^\"'`\n]*[\"'`]\s*\{",
+    re.MULTILINE,
+)
+
+
+def _count_kotlin_test_functions(code: str) -> int:
+    """Count JUnit annotations, plus kotest spec blocks when a spec class is declared.
+
+    Kotest styles such as ``StringSpec({ "adds values" { ... } })`` carry no annotation, so
+    annotation-only counting rejects valid tests. Detection is gated on a ``: XSpec(``
+    declaration to avoid loosening the guard for plain Kotlin files.
+    """
+    annotated = len(_LANG_TEST_FUNC_RE["kotlin"].findall(code))
+    if not _KOTEST_SPEC_RE.search(code):
+        return annotated
+    return max(annotated, len(_KOTEST_TEST_BLOCK_RE.findall(code)))
+
+
 def _is_constant_falsy(node: ast.expr) -> bool:
     if isinstance(node, ast.Constant):
         return not bool(node.value)
@@ -387,7 +408,10 @@ def count_assertions(code: str, language: str) -> tuple[int, int]:
 
     fn_re = _LANG_TEST_FUNC_RE.get(language, re.compile(r"\btest\b", re.IGNORECASE))
     assert_re = _LANG_ASSERTION_RE.get(language, re.compile(r"\b(?:assert|expect)\b"))
-    return len(fn_re.findall(code)), len(assert_re.findall(code))
+    test_funcs = (
+        _count_kotlin_test_functions(code) if language == "kotlin" else len(fn_re.findall(code))
+    )
+    return test_funcs, len(assert_re.findall(code))
 
 
 def check_guards(
