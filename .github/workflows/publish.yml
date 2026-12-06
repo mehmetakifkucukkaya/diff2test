@@ -4,6 +4,9 @@ on:
   push:
     tags:
       - "v*.*.*"
+  workflow_run:
+    workflows: ["Release Please"]
+    types: [completed]
   workflow_dispatch:
     inputs:
       target:
@@ -16,12 +19,82 @@ on:
           - pypi
 
 jobs:
+  release-check:
+    name: Check Release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      publish: ${{ steps.check.outputs.publish }}
+      target: ${{ steps.check.outputs.target }}
+      version: ${{ steps.check.outputs.version }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.ref }}
+          fetch-depth: 0
+
+      - name: Detect release for this commit
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          EVENT_NAME: ${{ github.event_name }}
+          RUN_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+          RUN_HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+
+          version=$(sed -n 's/^__version__ = "\(.*\)".*/\1/p' src/diff2test/__init__.py)
+          if [ -z "$version" ]; then
+            echo "Could not read __version__ from src/diff2test/__init__.py."
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+            echo "target=pypi" >> "$GITHUB_OUTPUT"
+            echo "version=" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          target="pypi"
+          publish="false"
+
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            target="${{ inputs.target }}"
+            publish="true"
+          elif [ "$EVENT_NAME" = "workflow_run" ]; then
+            # Release Please runs on every push to main, so publish only when this run
+            # actually produced the release for the commit it processed.
+            if [ "$RUN_CONCLUSION" != "success" ]; then
+              echo "Release Please run concluded with '$RUN_CONCLUSION'; skipping publish."
+            else
+              tag="v$version"
+              tag_sha=$(gh api "repos/$REPO/commits/$tag" --jq '.sha' 2>/dev/null || echo "")
+              if [ "$tag_sha" = "$RUN_HEAD_SHA" ]; then
+                echo "Release $tag points at $RUN_HEAD_SHA; publishing."
+                publish="true"
+              else
+                echo "No release for $tag at $RUN_HEAD_SHA (tag resolves to ${tag_sha:-none}); skipping publish."
+              fi
+            fi
+          else
+            # Tag push: publish the version recorded in the tagged commit.
+            publish="true"
+          fi
+
+          echo "publish=$publish" >> "$GITHUB_OUTPUT"
+          echo "target=$target" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
   build:
     name: Build Distribution
+    needs: release-check
+    if: needs.release-check.outputs.publish == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.ref }}
 
       - name: Set up Python 3.12
         uses: actions/setup-python@v5
@@ -45,8 +118,8 @@ jobs:
 
   publish-testpypi:
     name: Publish to TestPyPI
-    needs: build
-    if: github.event_name == 'workflow_dispatch' && inputs.target == 'testpypi'
+    needs: [release-check, build]
+    if: needs.release-check.outputs.publish == 'true' && needs.release-check.outputs.target == 'testpypi'
     runs-on: ubuntu-latest
     environment:
       name: testpypi
@@ -67,8 +140,8 @@ jobs:
 
   publish-pypi:
     name: Publish to PyPI
-    needs: build
-    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.target == 'pypi')
+    needs: [release-check, build]
+    if: needs.release-check.outputs.publish == 'true' && needs.release-check.outputs.target == 'pypi'
     runs-on: ubuntu-latest
     environment:
       name: pypi
@@ -87,8 +160,8 @@ jobs:
 
   update-major-tag:
     name: Update Moving Major Tag
-    needs: publish-pypi
-    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [release-check, publish-pypi]
+    if: needs.release-check.outputs.publish == 'true' && needs.release-check.outputs.target == 'pypi'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -99,9 +172,11 @@ jobs:
           fetch-depth: 0
 
       - name: Force-update major version tag
+        env:
+          VERSION: ${{ needs.release-check.outputs.version }}
         run: |
-          MAJOR_TAG="${GITHUB_REF_NAME%%.*}"
+          MAJOR_TAG="${VERSION%%.*}"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git tag -fa "$MAJOR_TAG" -m "Release $GITHUB_REF_NAME"
+          git tag -fa "$MAJOR_TAG" -m "Release v$VERSION"
           git push -f origin "refs/tags/$MAJOR_TAG"
