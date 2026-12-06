@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from diff2test.models import Config
-from diff2test.runner import RunnerError, _build_command, run_tests
+from diff2test.runner import RunnerError, _build_command, run_tests, split_command
 
 
 def _py_exe() -> str:
@@ -89,3 +89,35 @@ def test_build_command_for_vitest_and_jest() -> None:
         "jest",
         "--watchAll=false",
     ]
+
+
+def test_build_command_preserves_windows_paths() -> None:
+    target = Path("tests/calc_test.go")
+    assert _build_command(r"C:\proj\.venv\Scripts\pytest.exe {test_path}", target) == [
+        r"C:\proj\.venv\Scripts\pytest.exe",
+        "tests/calc_test.go",
+    ]
+    quoted = r'"C:\Program Files\Python\python.exe" -m pytest {test_path}'
+    assert _build_command(quoted, target) == [
+        r"C:\Program Files\Python\python.exe",
+        "-m",
+        "pytest",
+        "tests/calc_test.go",
+    ]
+
+
+def test_build_command_still_honours_quotes_and_hash() -> None:
+    assert _build_command('pytest "{test_path}" -q', Path("tests/my file.py")) == [
+        "pytest",
+        "tests/my file.py",
+        "-q",
+    ]
+    assert _build_command("pytest {test_path}", Path("tests/a#b.py")) == [
+        "pytest",
+        "tests/a#b.py",
+    ]
+
+
+def test_split_command_rejects_unbalanced_quote() -> None:
+    with pytest.raises(ValueError):
+        split_command('pytest "unterminated')

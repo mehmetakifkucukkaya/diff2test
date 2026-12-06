@@ -91,6 +91,52 @@ def test_should_not_skip_normal_user_commit(tmp_path: Path) -> None:
     assert reason == ""
 
 
+def test_should_skip_reads_pr_head_commit_not_merge_commit(tmp_path: Path) -> None:
+    repo = _init_repo_with_commit(tmp_path)
+    _git(repo, "checkout", "-b", "feat/demo")
+    (repo / "tests").mkdir()
+    (repo / "tests" / "test_app.py").write_text(
+        "def test_add():\n    assert 1 + 1 == 2\n",
+        encoding="utf-8",
+    )
+    commit_and_push(
+        repo,
+        [GenerationResult("src/app.py", "tests/test_app.py", True)],
+        push=False,
+    )
+    head_sha = _git(repo, "rev-parse", "HEAD")
+
+    # Simulate the pull_request checkout: HEAD is the synthetic refs/pull/<n>/merge commit.
+    _git(repo, "checkout", "main")
+    _git(repo, "merge", "--no-ff", "feat/demo", "-m", "Merge feat/demo into main")
+
+    # The merge commit message never carries the trailer, so HEAD alone cannot guard.
+    assert should_skip(actor="octocat", repo_root=repo) == (False, "")
+
+    skip, reason = should_skip(actor="octocat", repo_root=repo, head_sha=head_sha)
+    assert skip is True
+    assert GENERATED_BY_TRAILER in reason
+
+
+def test_should_skip_falls_back_to_head_ref_when_head_sha_unavailable(tmp_path: Path) -> None:
+    repo = _init_repo_with_commit(tmp_path)
+    (repo / "tests").mkdir()
+    (repo / "tests" / "test_app.py").write_text(
+        "def test_add():\n    assert 1 + 1 == 2\n",
+        encoding="utf-8",
+    )
+    commit_and_push(
+        repo,
+        [GenerationResult("src/app.py", "tests/test_app.py", True)],
+        push=False,
+    )
+
+    unknown_sha = "deadbeef" * 5
+    assert should_skip(actor="octocat", repo_root=repo, head_sha=unknown_sha)[0] is True
+    assert should_skip(actor="octocat", repo_root=repo, head_sha="")[0] is True
+    assert should_skip(actor="octocat", repo_root=repo, head_sha=None)[0] is True
+
+
 def test_should_skip_on_pull_request_synchronize_scenarios(tmp_path: Path) -> None:
     repo = _init_repo_with_commit(tmp_path)
     event_path = tmp_path / "event.json"
@@ -118,7 +164,7 @@ def test_should_skip_on_pull_request_synchronize_scenarios(tmp_path: Path) -> No
                 "GITHUB_ACTOR": actor,
             }
         )
-        return should_skip(actor=pr.actor, repo_root=repo)
+        return should_skip(actor=pr.actor, repo_root=repo, head_sha=pr.head_sha)
 
     # Normal developer pushes to PR -> synchronize should run.
     assert _load_sync_pr("octocat") == (False, "")

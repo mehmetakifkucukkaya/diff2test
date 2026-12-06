@@ -9,6 +9,7 @@ import pytest
 from typer.testing import CliRunner
 
 from diff2test.cli import app
+from diff2test.github_api import GENERATED_BY_TRAILER
 from diff2test.llm_client import LLMRateLimitError
 
 runner = CliRunner()
@@ -93,6 +94,64 @@ def test_ci_skips_bot_actor_and_writes_outputs(
     assert "generated-count=0" in output_text
     assert "failed-count=0" in output_text
     assert "Skipped" in gh_summary.read_text(encoding="utf-8")
+
+
+def test_ci_loop_guard_reads_pr_head_commit_not_merge_commit(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    repo = _make_pr_repo(tmp_path)
+
+    # Bot-style commit carrying the trailer on the PR head branch.
+    (repo / "tests").mkdir()
+    (repo / "tests" / "test_calc.py").write_text(
+        "def test_mul():\n    assert 1 == 1\n",
+        encoding="utf-8",
+    )
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-m", "test: add unit tests [skip ci]", "-m", GENERATED_BY_TRAILER)
+    head_sha = _git(repo, "rev-parse", "HEAD")
+
+    # Simulate the pull_request checkout: HEAD is the synthetic merge commit.
+    _git(repo, "checkout", "main")
+    _git(repo, "merge", "--no-ff", "feat/calc", "-m", "Merge feat/calc into main")
+
+    event_path = tmp_path / "event.json"
+    event_path.write_text(
+        json.dumps(
+            {
+                "action": "synchronize",
+                "number": 7,
+                "pull_request": {
+                    "number": 7,
+                    "base": {"ref": "main", "sha": _git(repo, "rev-parse", "main~1")},
+                    "head": {
+                        "ref": "feat/calc",
+                        "sha": head_sha,
+                        "repo": {"full_name": "owner/repo"},
+                    },
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    gh_output = tmp_path / "github_output.txt"
+    gh_summary = tmp_path / "github_summary.md"
+
+    monkeypatch.setenv("GITHUB_EVENT_PATH", str(event_path))
+    monkeypatch.setenv("GITHUB_REPOSITORY", "owner/repo")
+    monkeypatch.setenv("GITHUB_TOKEN", "tok")
+    monkeypatch.setenv("GITHUB_ACTOR", "octocat")
+    monkeypatch.setenv("GITHUB_OUTPUT", str(gh_output))
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(gh_summary))
+    monkeypatch.delenv("DIFF2TEST_SKIP_GITHUB_API", raising=False)
+    monkeypatch.delenv("DIFF2TEST_FAKE_LLM_RESPONSE", raising=False)
+
+    res = runner.invoke(app, ["ci", "--repo", str(repo)])
+    assert res.exit_code == 0, res.output
+    assert "Skipped" in res.output
+    assert GENERATED_BY_TRAILER in res.output
+    assert "generated-count=0" in gh_output.read_text(encoding="utf-8")
 
 
 def test_ci_runs_with_fake_llm_and_writes_report_and_outputs(

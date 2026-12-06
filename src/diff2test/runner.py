@@ -29,6 +29,22 @@ def _strip_ansi(text: str) -> str:
     return _ANSI_ESCAPE_RE.sub("", text)
 
 
+def split_command(raw_cmd: str) -> list[str]:
+    """Split a command template into argv tokens.
+
+    Quotes are honoured and stripped, but backslashes stay literal so Windows paths
+    such as ``C:\\proj\\.venv\\Scripts\\pytest.exe`` survive intact. POSIX-style
+    backslash escaping (``\\ ``, ``\\"``) is therefore not supported; quote the
+    argument instead. Raises ``ValueError`` on an unbalanced quote.
+    """
+    lexer = shlex.shlex(raw_cmd, posix=True)
+    lexer.whitespace_split = True
+    lexer.commenters = ""
+    lexer.escape = ""
+    lexer.escapedquotes = ""
+    return list(lexer)
+
+
 def _build_command(template: str, test_path: Path | None) -> list[str]:
     if test_path is not None:
         raw_cmd = template.replace("{test_path}", test_path.as_posix())
@@ -36,7 +52,7 @@ def _build_command(template: str, test_path: Path | None) -> list[str]:
         raw_cmd = template.replace("{test_path}", "").strip()
         if raw_cmd.endswith("--"):
             raw_cmd = raw_cmd[:-2].strip()
-    parts = shlex.split(raw_cmd, posix=True)
+    parts = split_command(raw_cmd)
     if not parts:
         raise RunnerError("Resolved test command is empty.")
     return parts
