@@ -48,9 +48,9 @@ def test_load_env_config_ignores_empty_strings() -> None:
     env = {
         "DIFF2TEST_MODEL": "",
         "DIFF2TEST_MAX_RETRIES": "",
-        "DIFF2TEST_OUTPUT_MODE": "comment",
+        "DIFF2TEST_PROVIDER": "openai",
     }
-    assert load_env_config(env) == {"output_mode": "comment"}
+    assert load_env_config(env) == {"provider": "openai"}
 
 
 @pytest.mark.parametrize(
@@ -58,7 +58,6 @@ def test_load_env_config_ignores_empty_strings() -> None:
     [
         {"DIFF2TEST_MAX_FILES": "abc"},
         {"DIFF2TEST_MAX_RETRIES": "0"},
-        {"DIFF2TEST_OUTPUT_MODE": "push"},
         {"DIFF2TEST_QUALITY_CHECK": "maybe"},
         {"DIFF2TEST_MIN_CHANGED_LINE_COVERAGE": "150"},
         {"DIFF2TEST_MIN_MUTATION_SCORE": "abc"},

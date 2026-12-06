@@ -30,10 +30,11 @@
 | `test_timeout_sec` | `int` | `300` | Subprocess timeout in seconds when running tests (`>= 1`). |
 | `exclude` | `list[string]` | `[]` | Additional glob patterns excluded from test generation. |
 | `extra_instructions` | `string` | `""` | Extra prompt instructions appended for the LLM. |
-| `output_mode` | `string` | `local` | Output mode (`local`, `comment`, `commit`). |
 | `quality_check` | `bool` | `false` | Measure changed-line coverage and targeted mutation score for passing tests (Python & Flutter). |
 | `min_changed_line_coverage` | `int \| null` | `null` | Optional minimum changed-line coverage percentage (`0–100`) for quality gate warnings. |
 | `min_mutation_score` | `int \| null` | `null` | Optional minimum mutation score percentage (`0–100`) for quality gate warnings. |
+
+> **Removed: `output_mode`.** Nothing ever read this key, so it was deleted instead of being wired up. Publishing is controlled by the action's `mode` input (or `diff2test ci --mode`), which accepts `comment` or `commit`. A `.diff2test.yml` that still sets `output_mode` is not an error: the key is ignored with an "unknown config key" warning, and `DIFF2TEST_OUTPUT_MODE` is no longer read.
 
 ### Commands without `{test_path}` or `{test_stem}`
 
@@ -73,7 +74,7 @@ When `test_command` contains neither placeholder — for example the auto-detect
 
 ## Environment Variables
 
-- **Config overrides:** `DIFF2TEST_TEST_COMMAND`, `DIFF2TEST_FRAMEWORK`, `DIFF2TEST_PROFILE`, `DIFF2TEST_PROVIDER`, `DIFF2TEST_MODEL`, `DIFF2TEST_FALLBACK_PROVIDER`, `DIFF2TEST_FALLBACK_MODEL`, `DIFF2TEST_BASE_REF`, `DIFF2TEST_MAX_FILES`, `DIFF2TEST_MAX_DIFF_LINES`, `DIFF2TEST_MAX_RETRIES`, `DIFF2TEST_TEST_TIMEOUT_SEC`, `DIFF2TEST_EXCLUDE` (comma-separated), `DIFF2TEST_EXTRA_INSTRUCTIONS`, `DIFF2TEST_OUTPUT_MODE`, `DIFF2TEST_QUALITY_CHECK`, `DIFF2TEST_MIN_CHANGED_LINE_COVERAGE`, `DIFF2TEST_MIN_MUTATION_SCORE`.
+- **Config overrides:** `DIFF2TEST_TEST_COMMAND`, `DIFF2TEST_FRAMEWORK`, `DIFF2TEST_PROFILE`, `DIFF2TEST_PROVIDER`, `DIFF2TEST_MODEL`, `DIFF2TEST_FALLBACK_PROVIDER`, `DIFF2TEST_FALLBACK_MODEL`, `DIFF2TEST_BASE_REF`, `DIFF2TEST_MAX_FILES`, `DIFF2TEST_MAX_DIFF_LINES`, `DIFF2TEST_MAX_RETRIES`, `DIFF2TEST_TEST_TIMEOUT_SEC`, `DIFF2TEST_EXCLUDE` (comma-separated), `DIFF2TEST_EXTRA_INSTRUCTIONS`, `DIFF2TEST_QUALITY_CHECK`, `DIFF2TEST_MIN_CHANGED_LINE_COVERAGE`, `DIFF2TEST_MIN_MUTATION_SCORE`.
 - **Credentials & endpoints:** `GITHUB_TOKEN` (GitHub Models), `DIFF2TEST_API_KEY` (generic BYOK override), `DIFF2TEST_BASE_URL` (for `openai-compatible`), `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GROQ_API_KEY`, `DEEPSEEK_API_KEY`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, `MISTRAL_API_KEY`.
 
 ---

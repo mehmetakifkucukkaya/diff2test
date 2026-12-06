@@ -29,7 +29,6 @@ def test_config_prd_defaults() -> None:
     assert cfg.test_timeout_sec == 300
     assert cfg.exclude == ()
     assert cfg.extra_instructions == ""
-    assert cfg.output_mode == "local"
 
 
 def test_frozen_models_are_immutable() -> None:
