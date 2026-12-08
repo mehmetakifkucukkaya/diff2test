@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.7.4](https://github.com/mehmetakifkucukkaya/diff2test/compare/v0.7.3...v0.7.4) (2026-12-08)
+
+
+### Documentation
+
+* upgrade README for launch and fix v0 major tag in publish workflow ([#80](https://github.com/mehmetakifkucukkaya/diff2test/issues/80)) ([8efc545](https://github.com/mehmetakifkucukkaya/diff2test/commit/8efc545db47607bd6848221b7b91bd31e1633dda))
+
 ## [0.7.3](https://github.com/mehmetakifkucukkaya/diff2test/compare/v0.7.2...v0.7.3) (2026-12-08)
 
 
