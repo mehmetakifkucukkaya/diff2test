@@ -169,13 +169,14 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
+          ref: ${{ github.event.workflow_run.head_sha || github.ref }}
           fetch-depth: 0
 
       - name: Force-update major version tag
         env:
           VERSION: ${{ needs.release-check.outputs.version }}
         run: |
-          MAJOR_TAG="${VERSION%%.*}"
+          MAJOR_TAG="v${VERSION%%.*}"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git tag -fa "$MAJOR_TAG" -m "Release v$VERSION"
