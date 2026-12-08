@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.7.3](https://github.com/mehmetakifkucukkaya/diff2test/compare/v0.7.2...v0.7.3) (2026-12-08)
+
+
+### Bug Fixes
+
+* **ci:** support DEEPSEEK_API_KEY and skip gracefully in Live E2E ([#79](https://github.com/mehmetakifkucukkaya/diff2test/issues/79)) ([564c08f](https://github.com/mehmetakifkucukkaya/diff2test/commit/564c08f21aab045ea1e38f9c18b7caa1f1332661))
+* **llm:** fail fast when the retired github provider is selected ([#75](https://github.com/mehmetakifkucukkaya/diff2test/issues/75)) ([91d79ab](https://github.com/mehmetakifkucukkaya/diff2test/commit/91d79ab6970ea7cc0452d54686c470cccc1da08f))
+
 ## [0.7.2](https://github.com/mehmetakifkucukkaya/diff2test/compare/v0.7.1...v0.7.2) (2026-12-06)
 
 
