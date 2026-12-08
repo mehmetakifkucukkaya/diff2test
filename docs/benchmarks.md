@@ -1,6 +1,6 @@
 # Benchmarks & Quality Evaluation
 
-`diff2test` includes a built-in quality evaluation module (`src/diff2test/quality.py`) and a reproducible 6-PR benchmark suite (`benchmarks/run_benchmark.py`) covering **Python (`pytest`)** and **Flutter (`flutter test`)**.
+`diff2test` includes a built-in quality evaluation module (`src/diff2test/quality.py`) and a reproducible 7-PR benchmark suite (`benchmarks/run_benchmark.py`) covering **Python (`pytest`)** and **Flutter (`flutter test`)**.
 
 ## What Is Measured
 
@@ -13,7 +13,7 @@ Passing `pytest` or `flutter test` alone does not guarantee that a generated tes
 3. **Targeted Mutation Score (`mutation_score_pct`):**
    - Executed via `run_mutation_testing()` in an isolated temporary copy of the repository.
    - Introduces single-site AST/operator mutants strictly on the changed lines (e.g., `>=` ↔ `<`, `+` ↔ `-`, `==` ↔ `!=`, `True` ↔ `False`) and checks what percentage of mutants fail the generated test.
-4. **Duration & Estimated Cost:** Wall-clock time (`duration_sec`), approximate token counts, and equivalent OpenAI `gpt-4o-mini` list-price cost (`$0.00` when using `github` / `ollama` / `lmstudio`).
+4. **Duration & Estimated Cost:** Wall-clock time (`duration_sec`), approximate token counts, and equivalent OpenAI `gpt-4o-mini` list-price cost (`$0.00` when using `ollama` / `lmstudio`).
 
 ## Benchmark Suite (7 PRs)
 
