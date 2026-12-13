@@ -198,7 +198,13 @@ def detect(
     typer.echo(f"Framework: {cfg.framework or 'none'}")
     typer.echo(f"Test command: {cfg.test_command or 'none'}")
     typer.echo(f"Profile: {profile}")
-    typer.echo(f"Provider: {cfg.provider} ({cfg.model or 'default'})")
+    if cfg.provider:
+        typer.echo(f"Provider: {cfg.provider} ({cfg.model or 'default'})")
+    else:
+        typer.echo(
+            "Provider: not configured "
+            "(set --provider or .diff2test.yml; e.g. openai, deepseek, ollama)"
+        )
     typer.echo(f"Eligible files ({len(changes)}):")
     for c in changes:
         syms = ", ".join(c.changed_symbols) or "-"

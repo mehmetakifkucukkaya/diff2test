@@ -78,7 +78,15 @@ def test_cli_detect_outputs_framework_and_files(tmp_path: Path) -> None:
     payload = json.loads(res.output)
     assert payload["framework"] == "pytest"
     assert payload["profile"] == "python-fastapi"
+    assert payload["provider"] is None
     assert [f["path"] for f in payload["files"]] == ["src/calc.py"]
+
+    text_res = runner.invoke(app, ["detect", "--repo", str(repo), "--base", "main"])
+    assert text_res.exit_code == 0
+    assert (
+        "Provider: not configured "
+        "(set --provider or .diff2test.yml; e.g. openai, deepseek, ollama)" in text_res.output
+    )
 
 
 def test_cli_init_creates_config_and_respects_force(tmp_path: Path) -> None:

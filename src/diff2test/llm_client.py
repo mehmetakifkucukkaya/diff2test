@@ -370,18 +370,12 @@ class StaticLLMClient:
 def resolve_default_provider(
     configured: str | None,
     environ: Mapping[str, str] | None = None,
-) -> str:
-    """Resolve the effective LLM provider.
-
-    The implicit default is still ``github``, which is retired; keeping it means an
-    unconfigured run fails with the retirement guidance instead of a confusing payload error.
-    """
+) -> str | None:
+    """Resolve the effective LLM provider, or ``None`` when unconfigured."""
+    del environ
     if configured and configured.strip():
         return configured.strip().lower()
-    env = os.environ if environ is None else environ
-    if env.get("GITHUB_TOKEN"):
-        return "github"
-    return "github"
+    return None
 
 
 class FallbackLLMClient:
@@ -478,6 +472,11 @@ def create_client(
         return StaticLLMClient(fake_response)
 
     primary_provider = resolve_default_provider(cfg.provider, env)
+    if primary_provider is None:
+        raise LLMError(
+            "No LLM provider configured. Pass --provider or set 'provider' in .diff2test.yml "
+            "(e.g. openai, anthropic, deepseek, gemini, groq, or ollama for 100% local runs)."
+        )
     primary = _build_provider_client(
         primary_provider,
         cfg.model,
@@ -488,6 +487,11 @@ def create_client(
 
     if cfg.fallback_provider or cfg.fallback_model:
         fb_provider = resolve_default_provider(cfg.fallback_provider or primary_provider, env)
+        if fb_provider is None:
+            raise LLMError(
+                "No fallback LLM provider configured. Pass --provider or set "
+                "'fallback_provider' in .diff2test.yml."
+            )
         same_provider = fb_provider == primary_provider
         fallback = _build_provider_client(
             fb_provider,

@@ -185,8 +185,8 @@ def test_retired_github_provider_fails_fast_with_guidance() -> None:
     assert "2026-07-30" in message
     assert "OPENAI_API_KEY" in message
 
-    # The implicit default resolves to the retired provider and fails the same way.
-    with pytest.raises(LLMError, match="retired"):
+    # Unconfigured default raises clear guidance to set a provider.
+    with pytest.raises(LLMError, match="No LLM provider configured"):
         create_client(Config(), environ={"GITHUB_TOKEN": "ghs_123"})
 
     # A retired fallback provider is rejected too.
@@ -257,11 +257,11 @@ def test_fake_llm_client_records_calls_and_exhausts() -> None:
 def test_default_config_requires_explicit_provider_and_respects_model_override() -> None:
     from diff2test.llm_client import OpenAICompatibleClient, resolve_default_provider
 
-    assert resolve_default_provider("", {"GITHUB_TOKEN": "ghs_123"}) == "github"
-    assert resolve_default_provider(None, {}) == "github"
+    assert resolve_default_provider("", {"GITHUB_TOKEN": "ghs_123"}) is None
+    assert resolve_default_provider(None, {}) is None
     assert resolve_default_provider(" DeepSeek ", {"GITHUB_TOKEN": "ghs_123"}) == "deepseek"
 
-    with pytest.raises(LLMError, match="retired"):
+    with pytest.raises(LLMError, match="No LLM provider configured"):
         create_client(Config(), environ={"GITHUB_TOKEN": "ghs_123"})
 
     explicit = create_client(Config(provider="openai"), environ={"OPENAI_API_KEY": "sk-123"})
