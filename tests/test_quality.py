@@ -859,11 +859,9 @@ def test_measure_dart_coverage_parses_lcov_and_cleans_up(tmp_path: Path, monkeyp
     monkeypatch.setattr(quality.shutil, "which", lambda _name: None)
 
     def fake_run(cmd, **_kwargs):
-        cov_dir = tmp_path / "coverage"
-        cov_dir.mkdir(exist_ok=True)
-        (cov_dir / "lcov.info").write_text(
-            "SF:lib/calc.dart\nDA:2,3\nend_of_record\n", encoding="utf-8"
-        )
+        cov_arg = next(arg for arg in cmd if arg.startswith("--coverage-path="))
+        out_path = Path(cov_arg.split("=", 1)[1])
+        out_path.write_text("SF:lib/calc.dart\nDA:2,3\nend_of_record\n", encoding="utf-8")
         return subprocess.CompletedProcess(cmd, 0, "", "")
 
     monkeypatch.setattr(quality.subprocess, "run", fake_run)
@@ -872,9 +870,9 @@ def test_measure_dart_coverage_parses_lcov_and_cleans_up(tmp_path: Path, monkeyp
         tmp_path, "lib/calc.dart", Path("test/calc_test.dart"), {1, 2, 3}
     )
     assert cov is not None
-    assert cov.changed_lines == (1, 2)
+    assert cov.changed_lines == (2,)
     assert cov.executed_lines == (2,)
-    # The coverage directory did not exist before the run, so it is removed again.
+    # No coverage directory is created in the repo root.
     assert not (tmp_path / "coverage").exists()
 
     # A pre-existing coverage directory is left in place.
