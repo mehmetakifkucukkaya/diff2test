@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.8.0](https://github.com/mehmetakifkucukkaya/diff2test/compare/v0.7.4...v0.8.0) (2026-12-13)
+
+
+### Features
+
+* Dart LCOV accuracy, mutant guards, modern symbol extraction, and --working-tree ([#85](https://github.com/mehmetakifkucukkaya/diff2test/issues/85)) ([f050168](https://github.com/mehmetakifkucukkaya/diff2test/commit/f050168360bdf1294ab6a9d6305f667e29fed443))
+
+
+### Bug Fixes
+
+* polyglot filtering, mutation copytree ignores, Flutter excludes, and provider default ([#83](https://github.com/mehmetakifkucukkaya/diff2test/issues/83)) ([b6bd2ce](https://github.com/mehmetakifkucukkaya/diff2test/commit/b6bd2ce1a79dac89b079ebf717c1cf930fa51fbd))
+
 ## [0.7.4](https://github.com/mehmetakifkucukkaya/diff2test/compare/v0.7.3...v0.7.4) (2026-12-08)
 
 
