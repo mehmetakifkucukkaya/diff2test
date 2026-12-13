@@ -20,7 +20,7 @@ def test_config_prd_defaults() -> None:
     assert cfg.test_command is None
     assert cfg.framework is None
     assert cfg.profile == "auto"
-    assert cfg.provider == "github"
+    assert cfg.provider is None
     assert cfg.model is None
     assert cfg.base_ref == "origin/main"
     assert cfg.max_files == 5

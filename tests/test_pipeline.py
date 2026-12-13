@@ -275,3 +275,63 @@ def test_run_pipeline_warns_when_explicit_jvm_profile_language_mismatches(
     assert [result.source_path for result in results] == ["src/main/kotlin/com/example/Calc.kt"]
     assert "java-junit5" in caplog.text
     assert "src/main/kotlin/com/example/Calc.kt" in caplog.text
+
+
+def _setup_polyglot_flutter_repo(tmp_path: Path) -> Path:
+    repo = tmp_path / "polyglot"
+    repo.mkdir()
+    _git(repo, "init", "-b", "main")
+    _git(repo, "config", "user.name", "Test User")
+    _git(repo, "config", "user.email", "test@example.com")
+    (repo / "pubspec.yaml").write_text("name: sample_app\n", encoding="utf-8")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-m", "initial")
+
+    _git(repo, "checkout", "-b", "feat/polyglot")
+    reels_dir = repo / "booklist-reels" / "src" / "scenes"
+    reels_dir.mkdir(parents=True)
+    for idx in range(1, 4):
+        (reels_dir / f"Scene{idx}.tsx").write_text(
+            f"export const Scene{idx} = () => null;\n",
+            encoding="utf-8",
+        )
+    py_dir = repo / "scripts"
+    py_dir.mkdir()
+    (py_dir / "helper.py").write_text("def run() -> int:\n    return 1\n", encoding="utf-8")
+    dart_dir = repo / "lib" / "services"
+    dart_dir.mkdir(parents=True)
+    (dart_dir / "calc.dart").write_text("int add(int a, int b) => a + b;\n", encoding="utf-8")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-m", "add polyglot files")
+    return repo
+
+
+def test_collect_changes_flutter_filters_out_non_dart_before_max_files(tmp_path: Path) -> None:
+    repo = _setup_polyglot_flutter_repo(tmp_path)
+    cfg = Config(
+        base_ref="main",
+        framework="flutter",
+        test_command="flutter test {test_path}",
+        max_files=2,
+    )
+    changes = collect_changes(repo, cfg)
+    assert [change.path for change in changes] == ["lib/services/calc.dart"]
+
+
+def test_collect_changes_explicit_profile_filters_without_framework(tmp_path: Path) -> None:
+    repo = _setup_polyglot_flutter_repo(tmp_path)
+    cfg = Config(
+        base_ref="main",
+        framework=None,
+        profile="dart-flutter",
+        test_command="flutter test {test_path}",
+    )
+    changes = collect_changes(repo, cfg)
+    assert [change.path for change in changes] == ["lib/services/calc.dart"]
+
+
+def test_collect_changes_generic_framework_keeps_mixed_languages(tmp_path: Path) -> None:
+    repo = _setup_polyglot_flutter_repo(tmp_path)
+    cfg = Config(base_ref="main", framework="generic", max_files=10)
+    changes = collect_changes(repo, cfg)
+    assert {change.language for change in changes} == {"dart", "typescript", "python"}

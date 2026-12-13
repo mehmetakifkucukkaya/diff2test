@@ -8,7 +8,6 @@ from diff2test.context_builder import build_context, build_mutation_strengthenin
 from diff2test.git_handler import enrich_with_symbols, filter_changes, get_diff, parse_diff
 from diff2test.llm_client import LLMClient, create_client, extract_code
 from diff2test.models import (
-    JVM_FRAMEWORKS,
     JVM_LANGUAGES,
     Attempt,
     Config,
@@ -28,14 +27,44 @@ from diff2test.runner import (
 logger = logging.getLogger(__name__)
 
 
+FRAMEWORK_LANGUAGES: dict[str, frozenset[str]] = {
+    "pytest": frozenset({"python"}),
+    "flutter": frozenset({"dart"}),
+    "go": frozenset({"go"}),
+    "vitest": frozenset({"typescript", "javascript"}),
+    "jest": frozenset({"typescript", "javascript"}),
+    "cargo": frozenset({"rust"}),
+    "phpunit": frozenset({"php"}),
+    "pest": frozenset({"php"}),
+    "maven": JVM_LANGUAGES,
+    "gradle": JVM_LANGUAGES,
+}
+
+PROFILE_LANGUAGES: dict[str, frozenset[str]] = {
+    "python-fastapi": frozenset({"python"}),
+    "dart-flutter": frozenset({"dart"}),
+    "go-testing": frozenset({"go"}),
+    "typescript-vitest": frozenset({"typescript", "javascript"}),
+    "typescript-jest": frozenset({"typescript", "javascript"}),
+    "rust-cargo": frozenset({"rust"}),
+    "php-phpunit": frozenset({"php"}),
+    "php-pest": frozenset({"php"}),
+    "java-junit5": JVM_LANGUAGES,
+    "kotlin-junit5": JVM_LANGUAGES,
+}
+
+
 def _filter_language_family(
     changes: list[FileChange],
     framework: str | None,
+    profile: str | None = None,
 ) -> list[FileChange]:
-    if framework in JVM_FRAMEWORKS:
-        return [change for change in changes if change.language in JVM_LANGUAGES]
-    if framework and framework != "generic":
-        return [change for change in changes if change.language not in JVM_LANGUAGES]
+    if profile and profile not in {"auto", "generic"} and profile in PROFILE_LANGUAGES:
+        allowed = PROFILE_LANGUAGES[profile]
+        return [change for change in changes if change.language in allowed]
+    if framework and framework in FRAMEWORK_LANGUAGES:
+        allowed = FRAMEWORK_LANGUAGES[framework]
+        return [change for change in changes if change.language in allowed]
     return changes
 
 
@@ -48,7 +77,7 @@ def collect_changes(
     """Extract, parse, filter, and enrich changed files between base and head."""
     diff_text = get_diff(repo_root, cfg.base_ref, head_ref)
     parsed = parse_diff(diff_text)
-    family_filtered = _filter_language_family(parsed, cfg.framework)
+    family_filtered = _filter_language_family(parsed, cfg.framework, cfg.profile)
     if len(family_filtered) != len(parsed):
         kept_paths = {change.path for change in family_filtered}
         dropped = sorted(change.path for change in parsed if change.path not in kept_paths)
