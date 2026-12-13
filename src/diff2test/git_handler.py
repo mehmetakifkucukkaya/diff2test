@@ -104,21 +104,43 @@ def get_merge_base(repo_root: Path, base: str, head: str = "HEAD") -> str:
             return fallback
 
 
-def get_diff(repo_root: Path, base: str, head: str = "HEAD") -> str:
-    """Return the unified diff between the merge-base of ``base``/``head`` and ``head``."""
+def has_uncommitted_changes(repo_root: Path) -> bool:
+    """Return True when the repository working tree or index has uncommitted changes."""
+    return bool(_run_git(repo_root, ["status", "--porcelain"]).strip())
+
+
+def read_file_at_ref(
+    repo_root: Path,
+    path: str,
+    head_ref: str = "HEAD",
+    *,
+    working_tree: bool = False,
+) -> str | None:
+    """Read ``path`` at ``head_ref`` via ``git show`` or from disk for ``HEAD``/working tree."""
+    if not working_tree and head_ref != "HEAD":
+        try:
+            return _run_git(repo_root, ["show", f"{head_ref}:{path}"])
+        except GitError:
+            return None
+    file_path = repo_root / path
+    if not file_path.is_file():
+        return None
+    return file_path.read_text(encoding="utf-8", errors="replace")
+
+
+def get_diff(
+    repo_root: Path,
+    base: str,
+    head: str = "HEAD",
+    *,
+    working_tree: bool = False,
+) -> str:
+    """Return unified diff between ``base`` and ``head`` (or working tree when enabled)."""
+    common = ["-c", "core.quotepath=false", "diff", "--unified=3", "--no-color", "--find-renames"]
+    if working_tree:
+        return _run_git(repo_root, [*common, base])
     merge_base = get_merge_base(repo_root, base, head)
-    return _run_git(
-        repo_root,
-        [
-            "-c",
-            "core.quotepath=false",
-            "diff",
-            "--unified=3",
-            "--no-color",
-            "--find-renames",
-            f"{merge_base}..{head}",
-        ],
-    )
+    return _run_git(repo_root, [*common, f"{merge_base}..{head}"])
 
 
 _GIT_OCTAL_ESCAPE_RE = re.compile(r"\\([0-7]{3})")
@@ -310,15 +332,25 @@ def filter_changes(changes: list[FileChange], cfg: Config) -> list[FileChange]:
     return kept[: cfg.max_files]
 
 
-def enrich_with_symbols(repo_root: Path, changes: list[FileChange]) -> list[FileChange]:
+def enrich_with_symbols(
+    repo_root: Path,
+    changes: list[FileChange],
+    *,
+    head_ref: str = "HEAD",
+    working_tree: bool = False,
+) -> list[FileChange]:
     """Populate ``changed_symbols`` on each ``FileChange`` by reading its source file."""
     enriched: list[FileChange] = []
     for change in changes:
-        file_path = repo_root / change.path
-        if not file_path.is_file():
+        source_code = read_file_at_ref(
+            repo_root,
+            change.path,
+            head_ref=head_ref,
+            working_tree=working_tree,
+        )
+        if source_code is None:
             enriched.append(change)
             continue
-        source_code = file_path.read_text(encoding="utf-8", errors="replace")
         changed_lines = {
             line_no
             for hunk in change.hunks

@@ -43,15 +43,34 @@ _NON_PYTHON_PATTERNS: dict[str, tuple[re.Pattern[str], ...]] = {
     "typescript": (
         re.compile(r"^\s*(?:export\s+)?(?:async\s+)?function\s+([A-Za-z_$][\w$]*)\s*[<(]"),
         re.compile(r"^\s*(?:export\s+)?class\s+([A-Za-z_$][\w$]*)"),
+        re.compile(
+            r"^\s*(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*(?::[^=]+)?=\s*"
+            r"(?:async\s*)?(?:\(|[A-Za-z_$][\w$]*\s*=>)",
+        ),
     ),
     "javascript": (
         re.compile(r"^\s*(?:export\s+)?(?:async\s+)?function\s+([A-Za-z_$][\w$]*)\s*\("),
         re.compile(r"^\s*(?:export\s+)?class\s+([A-Za-z_$][\w$]*)"),
+        re.compile(
+            r"^\s*(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*(?::[^=]+)?=\s*"
+            r"(?:async\s*)?(?:\(|[A-Za-z_$][\w$]*\s*=>)",
+        ),
     ),
     "dart": (
-        re.compile(r"^\s*(?:abstract\s+)?class\s+([A-Za-z_]\w*)"),
         re.compile(
-            r"^\s*(?:[\w<>?]+\s+)+([A-Za-z_]\w*)\s*\([^;]*\)\s*(?:async\s*)?\{",
+            r"^\s*(?:(?:abstract|sealed|base|final|interface|mixin)\s+)*"
+            r"(?:class|mixin|enum|extension)\s+(?!on\b)([A-Za-z_]\w*)",
+        ),
+        re.compile(
+            r"^\s*(?!return\b|throw\b|if\b|for\b|while\b|switch\b|catch\b|else\b|"
+            r"await\b|new\b|final\b|var\b|const\b|yield\b)"
+            r"(?:(?:static|external|covariant)\s+)*(?:[\w<>?,]+\s+)+([A-Za-z_]\w*)\s*"
+            r"(?:<[^>]+>)?\s*\([^;=]*(?:\)\s*(?:(?:async|sync)\*?\s*)?(?:\{|=>)|$)",
+        ),
+        re.compile(r"^\s*(?:static\s+)?(?:[\w<>?,]+\s+)+get\s+([A-Za-z_]\w*)\s*(?:\{|=>)"),
+        re.compile(
+            r"^\s*(?:(?:const|factory)\s+)?([A-Z][A-Za-z0-9_]*(?:\.[A-Za-z_]\w*)?)\s*"
+            r"\([^;=]*(?:\)\s*(?::|\{|=>|;)|$)",
         ),
     ),
     "php": (

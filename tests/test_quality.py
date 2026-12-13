@@ -859,11 +859,9 @@ def test_measure_dart_coverage_parses_lcov_and_cleans_up(tmp_path: Path, monkeyp
     monkeypatch.setattr(quality.shutil, "which", lambda _name: None)
 
     def fake_run(cmd, **_kwargs):
-        cov_dir = tmp_path / "coverage"
-        cov_dir.mkdir(exist_ok=True)
-        (cov_dir / "lcov.info").write_text(
-            "SF:lib/calc.dart\nDA:2,3\nend_of_record\n", encoding="utf-8"
-        )
+        cov_arg = next(arg for arg in cmd if arg.startswith("--coverage-path="))
+        out_path = Path(cov_arg.split("=", 1)[1])
+        out_path.write_text("SF:lib/calc.dart\nDA:2,3\nend_of_record\n", encoding="utf-8")
         return subprocess.CompletedProcess(cmd, 0, "", "")
 
     monkeypatch.setattr(quality.subprocess, "run", fake_run)
@@ -872,9 +870,9 @@ def test_measure_dart_coverage_parses_lcov_and_cleans_up(tmp_path: Path, monkeyp
         tmp_path, "lib/calc.dart", Path("test/calc_test.dart"), {1, 2, 3}
     )
     assert cov is not None
-    assert cov.changed_lines == (1, 2)
+    assert cov.changed_lines == (2,)
     assert cov.executed_lines == (2,)
-    # The coverage directory did not exist before the run, so it is removed again.
+    # No coverage directory is created in the repo root.
     assert not (tmp_path / "coverage").exists()
 
     # A pre-existing coverage directory is left in place.
@@ -1311,3 +1309,134 @@ def test_run_mutation_testing_uses_symlinks_and_ignore_dangling_symlinks(
     assert captured_kwargs.get("symlinks") is True
     assert captured_kwargs.get("ignore_dangling_symlinks") is True
     assert captured_kwargs.get("ignore") is quality._mutation_copytree_ignore
+
+
+def test_parse_lcov_lines_returns_executed_and_instrumented() -> None:
+    from diff2test.quality import parse_lcov_executed_lines, parse_lcov_lines
+
+    lcov = (
+        "SF:lib/sample.dart\n"
+        "DA:2,1\n"
+        "DA:5,0\n"
+        "DA:8,3\n"
+        "DA:bad,1\n"
+        "end_of_record\n"
+        "SF:lib/other.dart\n"
+        "DA:1,9\n"
+        "end_of_record\n"
+    )
+    executed, instrumented = parse_lcov_lines(lcov, "lib/sample.dart")
+    assert executed == {2, 8}
+    assert instrumented == {2, 5, 8}
+    assert parse_lcov_executed_lines(lcov, "lib/sample.dart") == {2, 8}
+
+
+def test_measure_dart_coverage_uses_temp_coverage_path_and_da_denominator(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    import subprocess as sp
+
+    import diff2test.quality as quality
+
+    src = tmp_path / "lib" / "calc.dart"
+    src.parent.mkdir(parents=True)
+    src.write_text(
+        "import 'dart:math';\nclass Calc {\n  int add(int a, int b) {\n    return a + b;\n  }\n}\n",
+        encoding="utf-8",
+    )
+    cov_dir = tmp_path / "coverage"
+    cov_dir.mkdir()
+    existing_lcov = cov_dir / "lcov.info"
+    existing_lcov.write_text("KEEP_ME\n", encoding="utf-8")
+
+    seen_cmd: list[str] = []
+
+    def fake_run(cmd, **_kwargs):
+        seen_cmd.extend(cmd)
+        cov_arg = next(arg for arg in cmd if arg.startswith("--coverage-path="))
+        out_path = Path(cov_arg.split("=", 1)[1])
+        out_path.write_text(
+            "SF:lib/calc.dart\nDA:4,1\nend_of_record\n",
+            encoding="utf-8",
+        )
+        return sp.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(quality.subprocess, "run", fake_run)
+    cov = quality._measure_dart_changed_line_coverage(
+        tmp_path,
+        "lib/calc.dart",
+        Path("test/calc_test.dart"),
+        {1, 2, 3, 4},
+    )
+    assert cov is not None
+    assert any(arg.startswith("--coverage-path=") for arg in seen_cmd)
+    assert existing_lcov.read_text(encoding="utf-8") == "KEEP_ME\n"
+    assert cov.changed_lines == (4,)
+    assert cov.executed_lines == (4,)
+    assert cov.coverage_ratio == 1.0
+
+
+def test_generate_dart_mutants_masks_strings_comments_and_skips_const() -> None:
+    from diff2test.quality import generate_dart_mutants
+
+    source = (
+        "String label() {\n"
+        "  final title = '2026 - TBR'; // true\n"
+        "  const enabled = true;\n"
+        "  /* a + b */\n"
+        "  return count > 0 ? 'a + b' : 'c - d';\n"
+        "}\n"
+    )
+    mutants = generate_dart_mutants(source, {2, 3, 4, 5}, max_mutants=10)
+    assert len(mutants) == 1
+    lineno, desc, code = mutants[0]
+    assert lineno == 5
+    assert desc == "> -> <="
+    assert "'2026 - TBR'" in code
+    assert "// true" in code
+    assert "const enabled = true;" in code
+    assert "'a + b'" in code
+    assert "'c - d'" in code
+    assert "count <= 0" in code
+
+
+def test_run_mutation_testing_skips_dart_compile_errors(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    import diff2test.quality as quality
+
+    src = tmp_path / "lib" / "sample.dart"
+    src.parent.mkdir(parents=True)
+    src.write_text(
+        "int f(int x) {\n  return x >= 0 ? x + 1 : 0;\n}\n",
+        encoding="utf-8",
+    )
+    test_file = tmp_path / "test" / "sample_test.dart"
+    test_file.parent.mkdir(parents=True)
+    test_file.write_text("void main() {}\n", encoding="utf-8")
+
+    responses = iter(
+        [
+            (0, "All tests passed!"),  # baseline
+            (1, "Error: A value of type 'double' can't be assigned"),  # compile error -> skip
+            (1, "Expected: <2>, Actual: <1>"),  # real assertion failure -> killed
+        ]
+    )
+    monkeypatch.setattr(quality, "run_tests", lambda *_args, **_kwargs: next(responses))
+
+    cfg = Config(test_command="flutter test {test_path}")
+    result = quality.run_mutation_testing(
+        tmp_path,
+        "lib/sample.dart",
+        Path("test/sample_test.dart"),
+        {2},
+        cfg,
+        language="dart",
+        max_mutants=2,
+    )
+    assert result is not None
+    assert result.total == 1
+    assert result.killed == 1
+    assert result.survived == 0
