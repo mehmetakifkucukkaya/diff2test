@@ -215,10 +215,11 @@ def measure_python_changed_line_coverage(
     return CoverageResult(changed_lines=tuple(exec_changed), executed_lines=executed)
 
 
-def parse_lcov_executed_lines(lcov_text: str, target_rel_path: str) -> set[int]:
-    """Extract executed 1-based line numbers for ``target_rel_path`` from LCOV data."""
+def parse_lcov_lines(lcov_text: str, target_rel_path: str) -> tuple[set[int], set[int]]:
+    """Extract ``(executed_lines, instrumented_lines)`` for ``target_rel_path`` from LCOV."""
     target_norm = target_rel_path.replace("\\", "/").lstrip("./")
     executed: set[int] = set()
+    instrumented: set[int] = set()
     in_target = False
 
     for raw_line in lcov_text.splitlines():
@@ -236,8 +237,15 @@ def parse_lcov_executed_lines(lcov_text: str, target_rel_path: str) -> set[int]:
                     hits = int(parts[1])
                 except ValueError:
                     continue
+                instrumented.add(lineno)
                 if hits > 0:
                     executed.add(lineno)
+    return executed, instrumented
+
+
+def parse_lcov_executed_lines(lcov_text: str, target_rel_path: str) -> set[int]:
+    """Extract executed 1-based line numbers for ``target_rel_path`` from LCOV data."""
+    executed, _ = parse_lcov_lines(lcov_text, target_rel_path)
     return executed
 
 
@@ -536,13 +544,18 @@ def _executable_nonbrace_lines(
     )
 
 
-def _read_lcov_executed_lines(lcov_path: Path, source_rel_path: str) -> set[int] | None:
+def _read_lcov_lines(lcov_path: Path, source_rel_path: str) -> tuple[set[int], set[int]] | None:
     if not lcov_path.is_file():
         return None
     lcov_text = lcov_path.read_text(encoding="utf-8", errors="replace")
     if "SF:" not in lcov_text:
         return None
-    return parse_lcov_executed_lines(lcov_text, source_rel_path)
+    return parse_lcov_lines(lcov_text, source_rel_path)
+
+
+def _read_lcov_executed_lines(lcov_path: Path, source_rel_path: str) -> set[int] | None:
+    parsed = _read_lcov_lines(lcov_path, source_rel_path)
+    return parsed[0] if parsed is not None else None
 
 
 def _measure_dart_changed_line_coverage(
@@ -554,29 +567,36 @@ def _measure_dart_changed_line_coverage(
     timeout_sec: int = 180,
 ) -> CoverageResult | None:
     flutter_exe = shutil.which("flutter") or "flutter"
-    cov_dir = repo_root / "coverage"
-    had_cov_dir = cov_dir.exists()
-    try:
-        res = subprocess.run(
-            [flutter_exe, "test", "--coverage", test_rel_path.as_posix()],
-            cwd=repo_root,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            check=False,
-            timeout=timeout_sec,
-        )
-        executed_set = _read_lcov_executed_lines(cov_dir / "lcov.info", source_rel_path)
-        if res.returncode != 0 or executed_set is None:
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        tmp_lcov = Path(tmp_dir) / "lcov.info"
+        try:
+            res = subprocess.run(
+                [
+                    flutter_exe,
+                    "test",
+                    "--coverage",
+                    f"--coverage-path={tmp_lcov}",
+                    test_rel_path.as_posix(),
+                ],
+                cwd=repo_root,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                check=False,
+                timeout=timeout_sec,
+            )
+            parsed = _read_lcov_lines(tmp_lcov, source_rel_path)
+            if res.returncode != 0 or parsed is None:
+                return None
+        except (subprocess.TimeoutExpired, OSError):
             return None
-    except (subprocess.TimeoutExpired, OSError):
-        return None
-    finally:
-        if not had_cov_dir and cov_dir.exists():
-            shutil.rmtree(cov_dir, ignore_errors=True)
 
-    exec_changed = _executable_nonbrace_lines(repo_root, source_rel_path, changed_lines)
+    executed_set, instrumented_set = parsed
+    if instrumented_set:
+        exec_changed = tuple(sorted(changed_lines & instrumented_set))
+    else:
+        exec_changed = _executable_nonbrace_lines(repo_root, source_rel_path, changed_lines)
     executed = tuple(ln for ln in exec_changed if ln in executed_set)
     return CoverageResult(changed_lines=exec_changed, executed_lines=executed)
 

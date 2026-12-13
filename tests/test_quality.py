@@ -1311,3 +1311,69 @@ def test_run_mutation_testing_uses_symlinks_and_ignore_dangling_symlinks(
     assert captured_kwargs.get("symlinks") is True
     assert captured_kwargs.get("ignore_dangling_symlinks") is True
     assert captured_kwargs.get("ignore") is quality._mutation_copytree_ignore
+
+
+def test_parse_lcov_lines_returns_executed_and_instrumented() -> None:
+    from diff2test.quality import parse_lcov_executed_lines, parse_lcov_lines
+
+    lcov = (
+        "SF:lib/sample.dart\n"
+        "DA:2,1\n"
+        "DA:5,0\n"
+        "DA:8,3\n"
+        "DA:bad,1\n"
+        "end_of_record\n"
+        "SF:lib/other.dart\n"
+        "DA:1,9\n"
+        "end_of_record\n"
+    )
+    executed, instrumented = parse_lcov_lines(lcov, "lib/sample.dart")
+    assert executed == {2, 8}
+    assert instrumented == {2, 5, 8}
+    assert parse_lcov_executed_lines(lcov, "lib/sample.dart") == {2, 8}
+
+
+def test_measure_dart_coverage_uses_temp_coverage_path_and_da_denominator(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    import subprocess as sp
+
+    import diff2test.quality as quality
+
+    src = tmp_path / "lib" / "calc.dart"
+    src.parent.mkdir(parents=True)
+    src.write_text(
+        "import 'dart:math';\nclass Calc {\n  int add(int a, int b) {\n    return a + b;\n  }\n}\n",
+        encoding="utf-8",
+    )
+    cov_dir = tmp_path / "coverage"
+    cov_dir.mkdir()
+    existing_lcov = cov_dir / "lcov.info"
+    existing_lcov.write_text("KEEP_ME\n", encoding="utf-8")
+
+    seen_cmd: list[str] = []
+
+    def fake_run(cmd, **_kwargs):
+        seen_cmd.extend(cmd)
+        cov_arg = next(arg for arg in cmd if arg.startswith("--coverage-path="))
+        out_path = Path(cov_arg.split("=", 1)[1])
+        out_path.write_text(
+            "SF:lib/calc.dart\nDA:4,1\nend_of_record\n",
+            encoding="utf-8",
+        )
+        return sp.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(quality.subprocess, "run", fake_run)
+    cov = quality._measure_dart_changed_line_coverage(
+        tmp_path,
+        "lib/calc.dart",
+        Path("test/calc_test.dart"),
+        {1, 2, 3, 4},
+    )
+    assert cov is not None
+    assert any(arg.startswith("--coverage-path=") for arg in seen_cmd)
+    assert existing_lcov.read_text(encoding="utf-8") == "KEEP_ME\n"
+    assert cov.changed_lines == (4,)
+    assert cov.executed_lines == (4,)
+    assert cov.coverage_ratio == 1.0
