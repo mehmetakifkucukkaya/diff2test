@@ -1377,3 +1377,68 @@ def test_measure_dart_coverage_uses_temp_coverage_path_and_da_denominator(
     assert cov.changed_lines == (4,)
     assert cov.executed_lines == (4,)
     assert cov.coverage_ratio == 1.0
+
+
+def test_generate_dart_mutants_masks_strings_comments_and_skips_const() -> None:
+    from diff2test.quality import generate_dart_mutants
+
+    source = (
+        "String label() {\n"
+        "  final title = '2026 - TBR'; // true\n"
+        "  const enabled = true;\n"
+        "  /* a + b */\n"
+        "  return count > 0 ? 'a + b' : 'c - d';\n"
+        "}\n"
+    )
+    mutants = generate_dart_mutants(source, {2, 3, 4, 5}, max_mutants=10)
+    assert len(mutants) == 1
+    lineno, desc, code = mutants[0]
+    assert lineno == 5
+    assert desc == "> -> <="
+    assert "'2026 - TBR'" in code
+    assert "// true" in code
+    assert "const enabled = true;" in code
+    assert "'a + b'" in code
+    assert "'c - d'" in code
+    assert "count <= 0" in code
+
+
+def test_run_mutation_testing_skips_dart_compile_errors(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    import diff2test.quality as quality
+
+    src = tmp_path / "lib" / "sample.dart"
+    src.parent.mkdir(parents=True)
+    src.write_text(
+        "int f(int x) {\n  return x >= 0 ? x + 1 : 0;\n}\n",
+        encoding="utf-8",
+    )
+    test_file = tmp_path / "test" / "sample_test.dart"
+    test_file.parent.mkdir(parents=True)
+    test_file.write_text("void main() {}\n", encoding="utf-8")
+
+    responses = iter(
+        [
+            (0, "All tests passed!"),  # baseline
+            (1, "Error: A value of type 'double' can't be assigned"),  # compile error -> skip
+            (1, "Expected: <2>, Actual: <1>"),  # real assertion failure -> killed
+        ]
+    )
+    monkeypatch.setattr(quality, "run_tests", lambda *_args, **_kwargs: next(responses))
+
+    cfg = Config(test_command="flutter test {test_path}")
+    result = quality.run_mutation_testing(
+        tmp_path,
+        "lib/sample.dart",
+        Path("test/sample_test.dart"),
+        {2},
+        cfg,
+        language="dart",
+        max_mutants=2,
+    )
+    assert result is not None
+    assert result.total == 1
+    assert result.killed == 1
+    assert result.survived == 0

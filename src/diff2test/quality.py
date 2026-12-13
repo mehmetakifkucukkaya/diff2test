@@ -361,6 +361,63 @@ def generate_python_mutants(
     return mutants[:max_mutants]
 
 
+_DART_COMPILE_ERROR_RE = re.compile(
+    r"(?:Compilation failed|"
+    r"Error:\s+(?:Expected|Couldn't|A value of type|"
+    r"The (?:getter|setter|method|operator|argument)|"
+    r"Not a constant|Undefined name|Too (?:many|few) positional|Can't assign))",
+)
+
+
+def _mask_dart_strings_and_comments(line: str) -> str:
+    """Replace characters inside Dart strings and comments with spaces (preserving indices)."""
+    chars = list(line)
+    length = len(chars)
+    idx = 0
+    while idx < length:
+        ch = chars[idx]
+        if ch == "/" and idx + 1 < length and chars[idx + 1] == "/":
+            for j in range(idx, length):
+                if chars[j] != "\n":
+                    chars[j] = " "
+            break
+        if ch == "/" and idx + 1 < length and chars[idx + 1] == "*":
+            end = line.find("*/", idx + 2)
+            stop = length if end == -1 else end + 2
+            for j in range(idx, stop):
+                if chars[j] != "\n":
+                    chars[j] = " "
+            idx = stop
+            continue
+        if ch in {"'", '"'}:
+            quote = ch
+            chars[idx] = " "
+            idx += 1
+            while idx < length:
+                if chars[idx] == "\\" and idx + 1 < length:
+                    chars[idx] = " "
+                    chars[idx + 1] = " "
+                    idx += 2
+                    continue
+                if chars[idx] == quote:
+                    chars[idx] = " "
+                    idx += 1
+                    break
+                if chars[idx] != "\n":
+                    chars[idx] = " "
+                idx += 1
+            continue
+        idx += 1
+    return "".join(chars)
+
+
+def _is_compile_error_output(output: str, language: str) -> bool:
+    """Return True when a mutant failed to compile instead of failing test assertions."""
+    if language == "dart":
+        return bool(_DART_COMPILE_ERROR_RE.search(output))
+    return False
+
+
 def generate_dart_mutants(
     source_code: str,
     changed_lines: set[int],
@@ -377,23 +434,27 @@ def generate_dart_mutants(
             continue
         raw = lines[lineno - 1]
         stripped = raw.lstrip()
-        if not stripped or stripped.startswith(("//", "/*", "*", "import ", "export ")):
+        if not stripped or stripped.startswith(("//", "/*", "*", "import ", "export ", "const ")):
             continue
+        masked = _mask_dart_strings_and_comments(raw)
         for old, new, desc in _DART_OP_SWAPS:
             if len(mutants) >= max_mutants:
                 break
-            if old in raw:
-                if old in {"true", "false"} and not re.search(rf"\b{old}\b", raw):
+            if old in {"true", "false"}:
+                match = re.search(rf"\b{old}\b", masked)
+                if match is None:
                     continue
-                updated = (
-                    re.sub(rf"\b{old}\b", new, raw, count=1)
-                    if old in {"true", "false"}
-                    else raw.replace(old, new, 1)
-                )
-                candidate = "".join([*lines[: lineno - 1], updated, *lines[lineno:]])
-                if candidate != source_code and candidate not in seen_sources:
-                    seen_sources.add(candidate)
-                    mutants.append((lineno, desc, candidate))
+                start, end = match.span()
+            else:
+                start = masked.find(old)
+                if start == -1:
+                    continue
+                end = start + len(old)
+            updated = raw[:start] + new + raw[end:]
+            candidate = "".join([*lines[: lineno - 1], updated, *lines[lineno:]])
+            if candidate != source_code and candidate not in seen_sources:
+                seen_sources.add(candidate)
+                mutants.append((lineno, desc, candidate))
 
     return mutants[:max_mutants]
 
@@ -504,7 +565,7 @@ def run_mutation_testing(
         for lineno, desc, mutated_code in mutants:
             temp_source.write_text(mutated_code, encoding="utf-8", newline="\n")
             _clear_bytecode_caches(temp_root)
-            exit_code, _ = run_tests(temp_root, test_rel_path, cfg)
+            exit_code, test_output = run_tests(temp_root, test_rel_path, cfg)
             if exit_code == 127:
                 logger.warning(
                     "Mutation testing not measured for %s: test executable not found while "
@@ -512,6 +573,15 @@ def run_mutation_testing(
                     source_rel_path,
                 )
                 return None
+            if exit_code != 0 and _is_compile_error_output(test_output, language):
+                logger.debug(
+                    "Skipping uncompilable %s mutant for %s:%d (%s).",
+                    language,
+                    source_rel_path,
+                    lineno,
+                    desc,
+                )
+                continue
             outcomes.append(MutantOutcome(line=lineno, description=desc, killed=(exit_code != 0)))
         temp_source.write_text(original_source, encoding="utf-8", newline="\n")
 
