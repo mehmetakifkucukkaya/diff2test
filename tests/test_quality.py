@@ -1289,9 +1289,10 @@ def test_run_mutation_testing_uses_symlinks_and_ignore_dangling_symlinks(
     captured_kwargs: dict[str, object] = {}
     real_copytree = quality.shutil.copytree
 
-    def spy_copytree(src_dir, dst_dir, **kwargs):
-        captured_kwargs.update(kwargs)
-        return real_copytree(src_dir, dst_dir, **kwargs)
+    def spy_copytree(src_dir, dst_dir, *args, **kwargs):
+        if kwargs:
+            captured_kwargs.update(kwargs)
+        return real_copytree(src_dir, dst_dir, *args, **kwargs)
 
     monkeypatch.setattr(quality.shutil, "copytree", spy_copytree)
     monkeypatch.setattr(quality, "run_tests", lambda *_args, **_kwargs: (0, "ok"))
@@ -1301,9 +1302,9 @@ def test_run_mutation_testing_uses_symlinks_and_ignore_dangling_symlinks(
         tmp_path,
         "src/calc.py",
         Path("tests/test_calc.py"),
-        "python",
         {2},
         cfg,
+        language="python",
         max_mutants=1,
     )
     assert result is not None
