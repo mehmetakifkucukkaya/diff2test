@@ -401,6 +401,37 @@ def _clear_bytecode_caches(root: Path) -> None:
         shutil.rmtree(cache_dir, ignore_errors=True)
 
 
+_MUTATION_IGNORE_DIRS: frozenset[str] = frozenset(
+    {
+        ".git",
+        ".venv",
+        "__pycache__",
+        ".pytest_cache",
+        "build",
+        "dist",
+        "node_modules",
+        ".gradle",
+        "Pods",
+        ".symlinks",
+        "target",
+        "coverage",
+        ".next",
+        ".mypy_cache",
+        ".ruff_cache",
+    }
+)
+
+_DART_TOOL_IGNORE_DIRS: frozenset[str] = frozenset({"flutter_build", "build", "chrome-device"})
+
+
+def _mutation_copytree_ignore(src_dir: str, names: list[str]) -> set[str]:
+    """Ignore heavy build/cache dirs while preserving ``.dart_tool/package_config.json``."""
+    ignored = {name for name in names if name in _MUTATION_IGNORE_DIRS}
+    if Path(src_dir).name == ".dart_tool":
+        ignored.update(name for name in names if name in _DART_TOOL_IGNORE_DIRS)
+    return ignored
+
+
 def run_mutation_testing(
     repo_root: Path,
     source_rel_path: str,
@@ -437,7 +468,9 @@ def run_mutation_testing(
         shutil.copytree(
             repo_root,
             temp_root,
-            ignore=shutil.ignore_patterns(".git", ".venv", "__pycache__", ".pytest_cache"),
+            symlinks=True,
+            ignore_dangling_symlinks=True,
+            ignore=_mutation_copytree_ignore,
         )
         temp_source = temp_root / source_rel_path
 

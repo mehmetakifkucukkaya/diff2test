@@ -1213,3 +1213,100 @@ def test_check_quality_thresholds_skips_unset_thresholds_and_missing_data() -> N
     bare = GenerationResult(source_path="src/a.py", test_path="tests/test_a.py", success=True)
     strict = Config(min_changed_line_coverage=90, min_mutation_score=90)
     assert check_quality_thresholds(bare, strict) == []
+
+
+def test_mutation_copytree_ignore_skips_heavy_dirs_and_preserves_dart_package_config(
+    tmp_path: Path,
+) -> None:
+    from diff2test.quality import _mutation_copytree_ignore
+
+    top_names = [
+        "lib",
+        "test",
+        "pubspec.yaml",
+        ".dart_tool",
+        "build",
+        "dist",
+        "node_modules",
+        ".gradle",
+        "Pods",
+        ".symlinks",
+        "target",
+        "coverage",
+        ".next",
+        ".mypy_cache",
+        ".ruff_cache",
+        ".git",
+        ".venv",
+    ]
+    ignored_top = _mutation_copytree_ignore(str(tmp_path), top_names)
+    assert "lib" not in ignored_top
+    assert "test" not in ignored_top
+    assert "pubspec.yaml" not in ignored_top
+    assert ".dart_tool" not in ignored_top
+    for heavy in (
+        "build",
+        "dist",
+        "node_modules",
+        ".gradle",
+        "Pods",
+        ".symlinks",
+        "target",
+        "coverage",
+        ".next",
+        ".mypy_cache",
+        ".ruff_cache",
+        ".git",
+        ".venv",
+    ):
+        assert heavy in ignored_top
+
+    dart_tool_dir = tmp_path / ".dart_tool"
+    ignored_dart_tool = _mutation_copytree_ignore(
+        str(dart_tool_dir),
+        ["package_config.json", "flutter_build", "build", "chrome-device"],
+    )
+    assert "package_config.json" not in ignored_dart_tool
+    assert ignored_dart_tool == {"flutter_build", "build", "chrome-device"}
+
+
+def test_run_mutation_testing_uses_symlinks_and_ignore_dangling_symlinks(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    import diff2test.quality as quality
+
+    src = tmp_path / "src" / "calc.py"
+    src.parent.mkdir(parents=True)
+    src.write_text("def is_pos(x):\n    return x > 0\n", encoding="utf-8")
+    test_file = tmp_path / "tests" / "test_calc.py"
+    test_file.parent.mkdir(parents=True)
+    test_file.write_text(
+        "from src.calc import is_pos\ndef test_pos():\n    assert is_pos(1)\n",
+        encoding="utf-8",
+    )
+
+    captured_kwargs: dict[str, object] = {}
+    real_copytree = quality.shutil.copytree
+
+    def spy_copytree(src_dir, dst_dir, **kwargs):
+        captured_kwargs.update(kwargs)
+        return real_copytree(src_dir, dst_dir, **kwargs)
+
+    monkeypatch.setattr(quality.shutil, "copytree", spy_copytree)
+    monkeypatch.setattr(quality, "run_tests", lambda *_args, **_kwargs: (0, "ok"))
+
+    cfg = Config(test_command="pytest {test_path}")
+    result = quality.run_mutation_testing(
+        tmp_path,
+        "src/calc.py",
+        Path("tests/test_calc.py"),
+        "python",
+        {2},
+        cfg,
+        max_mutants=1,
+    )
+    assert result is not None
+    assert captured_kwargs.get("symlinks") is True
+    assert captured_kwargs.get("ignore_dangling_symlinks") is True
+    assert captured_kwargs.get("ignore") is quality._mutation_copytree_ignore
