@@ -86,6 +86,46 @@ def test_extract_non_python_symbols() -> None:
     assert extract_changed_symbols(dart_code, {3}, "dart") == ("fetchName",)
 
 
+def test_extract_modern_dart_and_typescript_arrow_symbols() -> None:
+    ts_code = "export const LibraryScene: React.FC = () => {\n  return null;\n};\n"
+    assert extract_changed_symbols(ts_code, {2}, "typescript") == ("LibraryScene",)
+
+    dart_containers = (
+        "sealed class AuthState {}\n"
+        "mixin LoggerMixin {}\n"
+        "enum ReadingStatus { active }\n"
+        "extension DateX on DateTime {}\n"
+    )
+    assert extract_changed_symbols(dart_containers, {1, 2, 3, 4}, "dart") == (
+        "AuthState",
+        "LoggerMixin",
+        "ReadingStatus",
+        "DateX",
+    )
+
+    dart_methods = (
+        "class LibraryPage extends StatelessWidget {\n"
+        "  const LibraryPage({\n"
+        "    super.key,\n"
+        "  });\n"
+        "  String get title => 'Library';\n"
+        "  int doubleIt(int x) => x * 2;\n"
+        "  @override\n"
+        "  Widget build(\n"
+        "    BuildContext context,\n"
+        "  ) {\n"
+        "    return const SizedBox();\n"
+        "  }\n"
+        "}\n"
+    )
+    assert extract_changed_symbols(dart_methods, {3, 5, 6, 11}, "dart") == (
+        "LibraryPage",
+        "title",
+        "doubleIt",
+        "build",
+    )
+
+
 def test_extract_php_functions_and_classes_for_changed_lines() -> None:
     php_code = """<?php
 namespace App;
