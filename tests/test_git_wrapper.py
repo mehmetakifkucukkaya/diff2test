@@ -118,3 +118,46 @@ def test_get_diff_and_parse_diff_handle_non_ascii_filename(tmp_path: Path) -> No
     changes = parse_diff(diff)
     assert [c.path for c in changes] == [non_ascii_name]
     assert (repo / changes[0].path).is_file()
+
+
+def test_get_diff_working_tree_and_has_uncommitted_changes(tmp_path: Path) -> None:
+    from diff2test.git_handler import has_uncommitted_changes
+
+    repo = _init_repo(tmp_path)
+    assert has_uncommitted_changes(repo) is False
+
+    (repo / "app.py").write_text(
+        "def hello() -> str:\n    return 'hi'\n\n\ndef local_edit() -> int:\n    return 7\n",
+        encoding="utf-8",
+    )
+    assert has_uncommitted_changes(repo) is True
+    assert get_diff(repo, "HEAD", "HEAD") == ""
+
+    wt_diff = get_diff(repo, "HEAD", working_tree=True)
+    assert "+def local_edit() -> int:" in wt_diff
+
+
+def test_enrich_with_symbols_reads_historical_head_via_git_show(tmp_path: Path) -> None:
+    from diff2test.git_handler import enrich_with_symbols, parse_diff
+
+    repo = _init_repo(tmp_path)
+    (repo / "app.py").write_text(
+        "def hello() -> str:\n    return 'hello world'\n",
+        encoding="utf-8",
+    )
+    _git(repo, "add", "app.py")
+    _git(repo, "commit", "-m", "update hello")
+    old_sha = _git(repo, "rev-parse", "HEAD")
+
+    # Add a new function in a later commit (and on disk) that did not exist at old_sha.
+    (repo / "app.py").write_text(
+        "def future_symbol() -> str:\n    return 'future'\n",
+        encoding="utf-8",
+    )
+    _git(repo, "add", "app.py")
+    _git(repo, "commit", "-m", "replace with future_symbol")
+
+    diff = get_diff(repo, f"{old_sha}~1", old_sha)
+    changes = parse_diff(diff)
+    enriched = enrich_with_symbols(repo, changes, head_ref=old_sha)
+    assert enriched[0].changed_symbols == ("hello",)

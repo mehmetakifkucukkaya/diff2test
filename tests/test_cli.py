@@ -233,3 +233,26 @@ def test_cli_generate_quality_check_includes_coverage_and_mutation_json(
     assert item["coverage"]["coverage_pct"] == 100.0
     assert item["mutation"]["killed"] >= 1
     assert item["mutation"]["mutation_score_pct"] == 100.0
+
+
+def test_cli_detect_working_tree_and_dirty_hint(tmp_path: Path) -> None:
+    repo = _make_git_repo(tmp_path)
+    (repo / "src" / "calc.py").write_text(
+        "def sub(a: int, b: int) -> int:\n    return a - b\n\n\n"
+        "def add(a: int, b: int) -> int:\n    return a + b\n",
+        encoding="utf-8",
+    )
+
+    hint_res = runner.invoke(app, ["detect", "--repo", str(repo), "--base", "HEAD"])
+    assert hint_res.exit_code == 0
+    assert "Eligible files (0):" in hint_res.output
+    assert "--working-tree" in hint_res.output
+
+    wt_res = runner.invoke(
+        app,
+        ["detect", "--repo", str(repo), "--base", "HEAD", "--working-tree", "--json"],
+    )
+    assert wt_res.exit_code == 0
+    payload = json.loads(wt_res.output)
+    assert [f["path"] for f in payload["files"]] == ["src/calc.py"]
+    assert payload["files"][0]["symbols"] == ["add"]

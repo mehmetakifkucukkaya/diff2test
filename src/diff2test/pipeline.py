@@ -73,9 +73,10 @@ def collect_changes(
     cfg: Config,
     *,
     head_ref: str = "HEAD",
+    working_tree: bool = False,
 ) -> list[FileChange]:
     """Extract, parse, filter, and enrich changed files between base and head."""
-    diff_text = get_diff(repo_root, cfg.base_ref, head_ref)
+    diff_text = get_diff(repo_root, cfg.base_ref, head_ref, working_tree=working_tree)
     parsed = parse_diff(diff_text)
     family_filtered = _filter_language_family(parsed, cfg.framework, cfg.profile)
     if len(family_filtered) != len(parsed):
@@ -88,7 +89,12 @@ def collect_changes(
             ", ".join(dropped),
         )
     filtered = filter_changes(family_filtered, cfg)
-    return enrich_with_symbols(repo_root, filtered)
+    return enrich_with_symbols(
+        repo_root,
+        filtered,
+        head_ref=head_ref,
+        working_tree=working_tree,
+    )
 
 
 def _command_ignores_test_path(cfg: Config) -> bool:
@@ -196,13 +202,14 @@ def run_pipeline(
     *,
     client: LLMClient | None = None,
     head_ref: str = "HEAD",
+    working_tree: bool = False,
     dry_run: bool = False,
     keep_failed: bool = False,
     full_suite: bool = False,
     report_path: Path | None = None,
 ) -> list[GenerationResult]:
     """Run diff analysis, context building, and self-healing test generation."""
-    changes = collect_changes(repo_root, cfg, head_ref=head_ref)
+    changes = collect_changes(repo_root, cfg, head_ref=head_ref, working_tree=working_tree)
     if not changes:
         return []
 

@@ -11,7 +11,7 @@ import typer
 
 from diff2test import __version__
 from diff2test.config import CONFIG_FILENAME, ConfigError, detect_framework, load_config
-from diff2test.git_handler import GitError, get_repo_root
+from diff2test.git_handler import GitError, get_repo_root, has_uncommitted_changes
 from diff2test.github_api import (
     GitHubAPIError,
     load_pr_context,
@@ -88,6 +88,11 @@ def _print_summary(results: list, *, json_output: bool) -> None:
 def generate(
     base: str | None = typer.Option(None, "--base", help="Base git ref (default: origin/main)."),
     head: str = typer.Option("HEAD", "--head", help="Head git ref."),
+    working_tree: bool = typer.Option(
+        False,
+        "--working-tree",
+        help="Diff --base against uncommitted working tree changes instead of --head.",
+    ),
     provider: str | None = typer.Option(None, "--provider", help="LLM provider name."),
     model: str | None = typer.Option(None, "--model", help="LLM model identifier."),
     max_files: int | None = typer.Option(None, "--max-files", help="Max files per run."),
@@ -128,6 +133,7 @@ def generate(
             repo_root,
             cfg,
             head_ref=head,
+            working_tree=working_tree,
             dry_run=dry_run,
             keep_failed=keep_failed,
             full_suite=full_suite,
@@ -140,6 +146,10 @@ def generate(
         raise typer.Exit(code=3) from exc
 
     _print_summary(results, json_output=json_output)
+    if not results and not working_tree and not json_output and has_uncommitted_changes(repo_root):
+        typer.echo(
+            "Hint: Working tree has uncommitted changes; pass --working-tree to include them."
+        )
     if any(not r.success for r in results):
         raise typer.Exit(code=1)
 
@@ -148,6 +158,11 @@ def generate(
 def detect(
     base: str | None = typer.Option(None, "--base", help="Base git ref."),
     head: str = typer.Option("HEAD", "--head", help="Head git ref."),
+    working_tree: bool = typer.Option(
+        False,
+        "--working-tree",
+        help="Diff --base against uncommitted working tree changes instead of --head.",
+    ),
     json_output: bool = typer.Option(False, "--json", help="Emit JSON output."),
     repo: Annotated[
         Path | None, typer.Option("--repo", help="Path inside target git repository.")
@@ -157,7 +172,7 @@ def detect(
     try:
         repo_root = get_repo_root((repo or Path(".")).resolve())
         cfg = load_config(repo_root, overrides={"base_ref": base})
-        changes = collect_changes(repo_root, cfg, head_ref=head)
+        changes = collect_changes(repo_root, cfg, head_ref=head, working_tree=working_tree)
         if cfg.profile and cfg.profile != "auto":
             profile = cfg.profile
         else:
@@ -209,6 +224,10 @@ def detect(
     for c in changes:
         syms = ", ".join(c.changed_symbols) or "-"
         typer.echo(f"  - {c.path} [{c.language}] symbols: {syms}")
+    if not changes and not working_tree and has_uncommitted_changes(repo_root):
+        typer.echo(
+            "Hint: Working tree has uncommitted changes; pass --working-tree to include them."
+        )
 
 
 @app.command()
