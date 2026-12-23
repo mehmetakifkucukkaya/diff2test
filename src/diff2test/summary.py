@@ -15,4 +15,6 @@ def format_summary_line(results: list[GenerationResult]) -> str:
     if not results:
         return "No eligible changed source files found in diff."
     passed, failed = count_results(results)
-    return f"Summary: {passed} passed, {failed} failed (total {len(results)})."
+    suspected = sum(1 for res in results if res.suspected_bugs)
+    extra = f", {suspected} suspected bug(s)" if suspected else ""
+    return f"Summary: {passed} passed, {failed} failed{extra} (total {len(results)})."

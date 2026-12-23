@@ -69,7 +69,7 @@ def _print_summary(results: list, *, json_output: bool) -> None:
         return
 
     for res in results:
-        status = "PASS" if res.success else "FAIL"
+        status = res.status
         tries = len(res.attempts)
         parts = [f"attempts: {tries}"]
         if res.coverage is not None:
@@ -78,6 +78,11 @@ def _print_summary(results: list, *, json_output: bool) -> None:
             mut_pct = round(res.mutation.mutation_score * 100, 1)
             parts.append(f"mut: {res.mutation.killed}/{res.mutation.total} ({mut_pct}%)")
         typer.echo(f"[{status}] {res.source_path} -> {res.test_path} ({', '.join(parts)})")
+        for bug in res.suspected_bugs:
+            typer.echo(
+                f"  Suspected bug: input={bug.test_input} | "
+                f"expected={bug.expected} | actual={bug.actual} ({bug.reason})"
+            )
         for warn in res.quality_warnings:
             typer.echo(f"  Warning: {warn}")
 

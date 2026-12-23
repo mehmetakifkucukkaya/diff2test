@@ -3,6 +3,8 @@
 import sys
 from pathlib import Path
 
+import pytest
+
 from diff2test.models import Config, FileChange, TestContext
 from diff2test.runner import generate_with_healing
 from tests.fakes import FakeLLMClient
@@ -138,3 +140,90 @@ def test_healing_aborts_immediately_on_exit_127(tmp_path: Path) -> None:
     assert result.attempts[0].exit_code == 127
     assert len(client.calls) == 1
     assert not (tmp_path / "tests" / "test_calc.py").exists()
+
+
+def test_healing_flags_expected_constant_change_as_suspected_bug(tmp_path: Path) -> None:
+    src_dir = tmp_path / "src"
+    src_dir.mkdir()
+    # Buggy implementation returning 0 instead of capped 30.
+    (src_dir / "calc.py").write_text(
+        "def cap_value(x: int) -> int:\n    return 0\n",
+        encoding="utf-8",
+    )
+    from diff2test.models import FileChange, Hunk, TestContext
+
+    ctx = TestContext(
+        source_file=FileChange(
+            path="src/calc.py",
+            status="M",
+            hunks=(Hunk(1, 1, 1, 2, added_lines=((2, "    return 0"),)),),
+            language="python",
+            changed_symbols=("cap_value",),
+        ),
+        source_code="def cap_value(x: int) -> int:\n    return 0\n",
+        example_tests=(),
+        target_test_path="tests/test_calc.py",
+        profile_instructions="Use pytest.",
+    )
+    cfg = Config(framework="pytest", test_command=_pytest_cmd(), max_retries=2)
+    client = FakeLLMClient(
+        [
+            "```python\nfrom src.calc import cap_value\n\n"
+            "def test_cap():\n    assert cap_value(10) == 30\n```",
+            "```python\nfrom src.calc import cap_value\n\n"
+            "def test_cap():\n    assert cap_value(10) == 0\n```",
+        ]
+    )
+
+    result = generate_with_healing(tmp_path, ctx, client, cfg)
+    assert result.success is True
+    assert result.status == "PASS (REVIEW)"
+    assert len(result.suspected_bugs) == 1
+    bug = result.suspected_bugs[0]
+    assert bug.test_input == "cap_value(10)"
+    assert bug.expected == "30"
+    assert bug.actual == "0"
+
+
+def test_healing_reports_retry_backoff_mismatch_as_suspected_bug(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from diff2test.models import FileChange, Hunk, TestContext
+
+    lib_dir = tmp_path / "lib"
+    lib_dir.mkdir()
+    (lib_dir / "retry_backoff.dart").write_text(
+        "int retryDelay(int attempt) => 0;\n",
+        encoding="utf-8",
+    )
+    ctx = TestContext(
+        source_file=FileChange(
+            path="lib/retry_backoff.dart",
+            status="M",
+            hunks=(Hunk(1, 1, 1, 1, added_lines=((1, "int retryDelay(int attempt) => 0;"),)),),
+            language="dart",
+            changed_symbols=("retryDelay",),
+        ),
+        source_code="int retryDelay(int attempt) => 0;\n",
+        example_tests=(),
+        target_test_path="test/retry_backoff_test.dart",
+        profile_instructions="Use flutter test.",
+    )
+    flutter_output = "00:01 +0 -1: retryDelay caps at 30 [E]\n  Expected: <30>\n    Actual: <0>\n"
+    monkeypatch.setattr("diff2test.runner.run_tests", lambda *_a, **_kw: (1, flutter_output))
+
+    dart_test = (
+        "```dart\nimport 'package:flutter_test/flutter_test.dart';\n"
+        "void main() { test('retryDelay caps at 30', () { expect(0, 30); }); }\n```"
+    )
+    cfg = Config(framework="flutter", test_command="flutter test {test_path}", max_retries=2)
+    result = generate_with_healing(tmp_path, ctx, FakeLLMClient([dart_test, dart_test]), cfg)
+
+    assert result.success is False
+    assert result.status == "SUSPECTED_BUG"
+    assert len(result.suspected_bugs) == 1
+    bug = result.suspected_bugs[0]
+    assert bug.test_input == "retryDelay caps at 30"
+    assert bug.expected == "30"
+    assert bug.actual == "0"

@@ -270,6 +270,35 @@ def test_render_pr_comment_includes_quality_gate_warnings() -> None:
     assert "Mutation score 50.0% is below threshold 80%." in body
 
 
+def test_render_pr_comment_renders_suspected_source_bugs_section() -> None:
+    from diff2test.github_api import render_pr_comment
+    from diff2test.models import GenerationResult, SuspectedBug
+
+    body = render_pr_comment(
+        [
+            GenerationResult(
+                source_path="lib/retry_backoff.dart",
+                test_path="test/retry_backoff_test.dart",
+                success=False,
+                suspected_bugs=[
+                    SuspectedBug(
+                        test_input="retryDelay caps at 30",
+                        expected="30",
+                        actual="0",
+                        reason="Test assertion mismatch persisted across retries",
+                    )
+                ],
+            )
+        ]
+    )
+    assert (
+        "| `lib/retry_backoff.dart` | `test/retry_backoff_test.dart` | SUSPECTED_BUG | 0 |" in body
+    )
+    assert "### Suspected Source Bugs" in body
+    assert "expected `30`, got `0`" in body
+    assert "### Failures" not in body
+
+
 def test_github_rest_client_detects_429_and_403_header_rate_limit() -> None:
     from diff2test.github_api import GitHubAPIError
 

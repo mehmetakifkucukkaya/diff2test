@@ -20,7 +20,7 @@ from diff2test.context_builder import (
     read_managed_source_hash,
 )
 from diff2test.llm_client import LLMClient, extract_code
-from diff2test.models import Attempt, Config, GenerationResult, TestContext
+from diff2test.models import Attempt, Config, GenerationResult, SuspectedBug, TestContext
 from diff2test.profiles import Profile, select_profile
 
 logger = logging.getLogger(__name__)
@@ -575,6 +575,109 @@ def check_guards(
     return list(dict.fromkeys(violations))
 
 
+_DART_MISMATCH_RE = re.compile(
+    r"Expected:\s*<([^>\n]+)>\s*\r?\n\s*Actual:\s*<([^>\n]+)>",
+)
+_DART_TEST_NAME_RE = re.compile(r"^\d+:\d+\s+\+\d+\s+-\d+:\s+(.+?)\s+\[E\]\s*$", re.MULTILINE)
+_PYTEST_ASSERT_EQ_RE = re.compile(r"^E\s+assert\s+([^\n=]+?)\s*==\s*([^\n]+)$", re.MULTILINE)
+_PYTEST_WHERE_RE = re.compile(r"^E\s+\+\s+where\s+[^\n=]+=\s*([^\n]+)$", re.MULTILINE)
+
+
+def _literal_repr(node: ast.expr) -> str | None:
+    if isinstance(node, ast.Constant):
+        return repr(node.value)
+    if (
+        isinstance(node, ast.UnaryOp)
+        and isinstance(node.op, (ast.USub, ast.UAdd))
+        and isinstance(node.operand, ast.Constant)
+        and isinstance(node.operand.value, (int, float))
+        and not isinstance(node.operand.value, bool)
+    ):
+        sign = "-" if isinstance(node.op, ast.USub) else ""
+        return f"{sign}{node.operand.value!r}"
+    return None
+
+
+def _extract_python_expected_constants(code: str) -> dict[str, str]:
+    try:
+        tree = ast.parse(code)
+    except SyntaxError:
+        return {}
+
+    mapping: dict[str, str] = {}
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Assert):
+            continue
+        test = node.test
+        if isinstance(test, ast.Compare) and len(test.ops) == 1 and isinstance(test.ops[0], ast.Eq):
+            left = test.left
+            right = test.comparators[0]
+            right_lit = _literal_repr(right)
+            left_lit = _literal_repr(left)
+            if right_lit is not None and left_lit is None:
+                mapping[ast.unparse(left)] = right_lit
+            elif left_lit is not None and right_lit is None:
+                mapping[ast.unparse(right)] = left_lit
+    return mapping
+
+
+def detect_expected_value_changes(
+    previous_code: str,
+    current_code: str,
+    language: str,
+) -> list[SuspectedBug]:
+    """Detect expected literal values that changed across self-healing attempts."""
+    if language != "python":
+        return []
+    prev_map = _extract_python_expected_constants(previous_code)
+    curr_map = _extract_python_expected_constants(current_code)
+    bugs: list[SuspectedBug] = []
+    for expr, old_val in prev_map.items():
+        new_val = curr_map.get(expr)
+        if new_val is not None and new_val != old_val:
+            bugs.append(
+                SuspectedBug(
+                    test_input=expr,
+                    expected=old_val,
+                    actual=new_val,
+                    reason="Expected constant changed across self-healing attempts",
+                )
+            )
+    return bugs
+
+
+def extract_assertion_mismatch(output: str) -> SuspectedBug | None:
+    """Extract an expected-vs-actual mismatch from Dart/Flutter or pytest failure output."""
+    if not output:
+        return None
+    dart_match = _DART_MISMATCH_RE.search(output)
+    if dart_match:
+        expected, actual = dart_match.group(1).strip(), dart_match.group(2).strip()
+        prefix = output[: dart_match.start()]
+        name_matches = _DART_TEST_NAME_RE.findall(prefix)
+        test_input = name_matches[-1].strip() if name_matches else "assertion"
+        return SuspectedBug(
+            test_input=test_input,
+            expected=expected,
+            actual=actual,
+            reason="Test assertion mismatch persisted across retries",
+        )
+
+    pytest_match = _PYTEST_ASSERT_EQ_RE.search(output)
+    if pytest_match:
+        actual = pytest_match.group(1).strip()
+        expected = pytest_match.group(2).strip()
+        where_match = _PYTEST_WHERE_RE.search(output[pytest_match.end() :])
+        test_input = where_match.group(1).strip() if where_match else actual
+        return SuspectedBug(
+            test_input=test_input,
+            expected=expected,
+            actual=actual,
+            reason="Test assertion mismatch persisted across retries",
+        )
+    return None
+
+
 def generate_with_healing(
     repo_root: Path,
     ctx: TestContext,
@@ -594,6 +697,8 @@ def generate_with_healing(
     rel_test_path = Path(ctx.target_test_path)
     attempts: list[Attempt] = []
     previous_passing_guard_code: str | None = None
+    suspected_bugs: list[SuspectedBug] = []
+    seen_bugs: set[tuple[str, str, str]] = set()
 
     source_hash = compute_source_hash(ctx.source_code)
     with TestFileTransaction(
@@ -638,6 +743,17 @@ def generate_with_healing(
                     )
                 )
                 continue
+
+            if previous_passing_guard_code is not None:
+                for bug in detect_expected_value_changes(
+                    previous_passing_guard_code,
+                    code,
+                    ctx.source_file.language,
+                ):
+                    key = (bug.test_input, bug.expected, bug.actual)
+                    if key not in seen_bugs:
+                        seen_bugs.add(key)
+                        suspected_bugs.append(bug)
 
             previous_passing_guard_code = code
             managed_code = prepend_managed_header(code, ctx.source_file.language, source_hash)
@@ -685,7 +801,20 @@ def generate_with_healing(
                     success=True,
                     attempts=attempts,
                     final_code=managed_code,
+                    suspected_bugs=suspected_bugs,
                 )
+
+    if (
+        len(attempts) >= 2
+        and not attempts[-1].guard_violations
+        and attempts[-1].exit_code not in {0, 124, 127}
+    ):
+        mismatch = extract_assertion_mismatch(attempts[-1].output)
+        if mismatch is not None:
+            key = (mismatch.test_input, mismatch.expected, mismatch.actual)
+            if key not in seen_bugs:
+                seen_bugs.add(key)
+                suspected_bugs.append(mismatch)
 
     return GenerationResult(
         source_path=ctx.source_file.path,
@@ -693,6 +822,7 @@ def generate_with_healing(
         success=False,
         attempts=attempts,
         final_code=None,
+        suspected_bugs=suspected_bugs,
     )
 
 
@@ -700,6 +830,7 @@ def _serialize_result(result: GenerationResult) -> dict[str, Any]:
     item: dict[str, Any] = {
         "source_path": result.source_path,
         "test_path": result.test_path,
+        "status": result.status,
         "success": result.success,
         "final_code": result.final_code,
         "attempts": [
@@ -727,6 +858,16 @@ def _serialize_result(result: GenerationResult) -> dict[str, Any]:
         }
     if result.quality_warnings:
         item["quality_warnings"] = list(result.quality_warnings)
+    if result.suspected_bugs:
+        item["suspected_bugs"] = [
+            {
+                "test_input": b.test_input,
+                "expected": b.expected,
+                "actual": b.actual,
+                "reason": b.reason,
+            }
+            for b in result.suspected_bugs
+        ]
     return item
 
 
@@ -734,10 +875,12 @@ def serialize_results(results: list[GenerationResult]) -> dict[str, Any]:
     """Convert ``GenerationResult`` objects into a JSON-serializable summary dictionary."""
     generated_count = sum(1 for r in results if r.success)
     failed_count = len(results) - generated_count
+    suspected_bug_count = sum(1 for r in results if r.suspected_bugs)
     return {
         "total": len(results),
         "generated_count": generated_count,
         "failed_count": failed_count,
+        "suspected_bug_count": suspected_bug_count,
         "results": [_serialize_result(r) for r in results],
     }
 

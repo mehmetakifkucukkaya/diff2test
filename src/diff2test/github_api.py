@@ -278,7 +278,7 @@ def render_pr_comment(results: list[GenerationResult]) -> str:
             ]
         )
     for res in results:
-        status = "PASS" if res.success else "FAIL"
+        status = res.status
         if has_quality:
             cov_cell = (
                 f"{round(res.coverage.coverage_ratio * 100, 1)}%"
@@ -319,7 +319,18 @@ def render_pr_comment(results: list[GenerationResult]) -> str:
                 ]
             )
 
-    failed = [r for r in results if not r.success]
+    suspected = [r for r in results if r.suspected_bugs]
+    if suspected:
+        lines.append("")
+        lines.append("### Suspected Source Bugs")
+        for res in suspected:
+            for bug in res.suspected_bugs:
+                lines.append(
+                    f"- `{res.source_path}` (`{bug.test_input}`): "
+                    f"expected `{bug.expected}`, got `{bug.actual}` — {bug.reason}"
+                )
+
+    failed = [r for r in results if not r.success and not r.suspected_bugs]
     if failed:
         lines.append("")
         lines.append("### Failures")
