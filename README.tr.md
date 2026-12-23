@@ -66,6 +66,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          persist-credentials: false # mode: comment için önerilir; mode: commit'te kaldırın
           # mode: commit için şunu da ekleyin: ref: ${{ github.head_ref }}
 
       - uses: mehmetakifkucukkaya/diff2test@v0
@@ -99,8 +100,9 @@ diff2test init
 
 ## SSS ve Sınırlamalar
 
-- **Gizlilik — LLM'e hangi kodlar gönderilir?**
+- **Gizlilik ve Güvenlik — LLM'e hangi kodlar gönderilir ve test süreçleri yalıtılır mı?**
   Yalnızca filtrelenmiş `git diff`, değişen kaynak dosya(lar) ve en fazla 2 benzer mevcut test dosyası seçtiğiniz sağlayıcıya gönderilir. %100 yerel ve ağsız kullanım için `provider: ollama` veya `provider: lmstudio` kullanabilirsiniz.
+  Test ve coverage alt süreçleri izin listesine (allowlist) dayalı temiz bir ortamla çalışır (API anahtarları ve `GITHUB_TOKEN` geçirmez; testleriniz özel değişken gerektiriyorsa `.diff2test.yml` içinde `test_env_passthrough` ile açabilirsiniz). Ortam temizliği tam bir işletim sistemi sandbox'ı değildir — güvenilmeyen dış PR'lar için testleri ağsız bir konteynerde veya secret'sız ayrı bir CI işinde çalıştırın.
 - **Maliyet:**
   Anahtarı siz getirirsiniz: bir sağlayıcı seçin (`openai`, `anthropic`, `gemini`, `deepseek`, `groq`, `openrouter`, `mistral`, `ollama`, `lmstudio`, `openai-compatible` veya `litellm`) ve anahtarını `api-key` / `DIFF2TEST_API_KEY` / sağlayıcının kendi env değişkeniyle verin. Eski sıfır-secret `github` sağlayıcısı (GitHub Models) 2026-07-30'da GitHub tarafından emekliye ayrıldı ve artık BYOK sağlayıcı seçmenizi söyleyen açık bir hatayla durur.
 - **Desteklenen Diller ve Framework'ler:**

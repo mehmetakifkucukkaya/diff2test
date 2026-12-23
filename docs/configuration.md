@@ -19,7 +19,7 @@
 | `test_command` | `string \| null` | Auto-detected | Command template with `{test_path}` and `{test_stem}` placeholders (e.g., `pytest {test_path} -q`, `mvn test -Dtest={test_stem}`). Quotes are honoured and stripped; backslashes stay literal, so Windows paths such as `C:\proj\.venv\Scripts\pytest.exe` work, but POSIX backslash escaping (`\ `, `\"`) does not — quote the argument instead. |
 | `framework` | `string \| null` | Auto-detected | Test framework (`pytest`, `flutter`, `vitest`, `jest`, `npm`, `go`, `cargo`, `phpunit`, `pest`, `maven`, `gradle`). |
 | `profile` | `string` | `auto` | Profile name (`auto` selects based on framework; set `generic` explicitly to force `generic`). |
-| `provider` | `string` | `github` (retired) | LLM provider (`openai`, `anthropic`, `gemini`, `deepseek`, `groq`, `openrouter`, `mistral`, `ollama`, `lmstudio`, `litellm`, `openai-compatible`). The former `github` provider (GitHub Models) was retired on 2026-07-30 and now fails fast with guidance to pick a BYOK provider, so set this explicitly. |
+| `provider` | `string \| null` | `null` | LLM provider (`openai`, `anthropic`, `gemini`, `deepseek`, `groq`, `openrouter`, `mistral`, `ollama`, `lmstudio`, `litellm`, `openai-compatible`). The former `github` provider (GitHub Models) was retired on 2026-07-30 and now fails fast with guidance to pick a BYOK provider, so set this explicitly. |
 | `model` | `string \| null` | Provider default | Model identifier (e.g., `openai/gpt-4o-mini`, `deepseek-chat`, `qwen2.5-coder:14b`). |
 | `fallback_provider` | `string \| null` | `null` | Optional secondary provider used when the primary provider hits rate limits (429). |
 | `fallback_model` | `string \| null` | `null` | Optional secondary model used on rate-limit fallback (defaults to fallback provider's default). |
@@ -29,6 +29,7 @@
 | `max_retries` | `int` | `3` | Maximum self-healing retry attempts per file (`>= 1`). |
 | `test_timeout_sec` | `int` | `300` | Subprocess timeout in seconds when running tests (`>= 1`). |
 | `exclude` | `list[string]` | `[]` | Additional glob patterns excluded from test generation. |
+| `test_env_passthrough` | `list[string]` | `[]` | Extra environment variable names allowed into isolated test/coverage subprocesses (API keys and `GITHUB_TOKEN` are stripped by default). |
 | `extra_instructions` | `string` | `""` | Extra prompt instructions appended for the LLM. |
 | `quality_check` | `bool` | `false` | Measure changed-line coverage and targeted mutation score for passing tests (Python & Flutter). |
 | `min_changed_line_coverage` | `int \| null` | `null` | Optional minimum changed-line coverage percentage (`0–100`) for quality gate warnings. |
@@ -74,7 +75,7 @@ When `test_command` contains neither placeholder — for example the auto-detect
 
 ## Environment Variables
 
-- **Config overrides:** `DIFF2TEST_TEST_COMMAND`, `DIFF2TEST_FRAMEWORK`, `DIFF2TEST_PROFILE`, `DIFF2TEST_PROVIDER`, `DIFF2TEST_MODEL`, `DIFF2TEST_FALLBACK_PROVIDER`, `DIFF2TEST_FALLBACK_MODEL`, `DIFF2TEST_BASE_REF`, `DIFF2TEST_MAX_FILES`, `DIFF2TEST_MAX_DIFF_LINES`, `DIFF2TEST_MAX_RETRIES`, `DIFF2TEST_TEST_TIMEOUT_SEC`, `DIFF2TEST_EXCLUDE` (comma-separated), `DIFF2TEST_EXTRA_INSTRUCTIONS`, `DIFF2TEST_QUALITY_CHECK`, `DIFF2TEST_MIN_CHANGED_LINE_COVERAGE`, `DIFF2TEST_MIN_MUTATION_SCORE`.
+- **Config overrides:** `DIFF2TEST_TEST_COMMAND`, `DIFF2TEST_FRAMEWORK`, `DIFF2TEST_PROFILE`, `DIFF2TEST_PROVIDER`, `DIFF2TEST_MODEL`, `DIFF2TEST_FALLBACK_PROVIDER`, `DIFF2TEST_FALLBACK_MODEL`, `DIFF2TEST_BASE_REF`, `DIFF2TEST_MAX_FILES`, `DIFF2TEST_MAX_DIFF_LINES`, `DIFF2TEST_MAX_RETRIES`, `DIFF2TEST_TEST_TIMEOUT_SEC`, `DIFF2TEST_EXCLUDE` (comma-separated), `DIFF2TEST_TEST_ENV_PASSTHROUGH` (comma-separated), `DIFF2TEST_EXTRA_INSTRUCTIONS`, `DIFF2TEST_QUALITY_CHECK`, `DIFF2TEST_MIN_CHANGED_LINE_COVERAGE`, `DIFF2TEST_MIN_MUTATION_SCORE`.
 - **Credentials & endpoints:** `DIFF2TEST_API_KEY` (generic BYOK override), `DIFF2TEST_BASE_URL` (for `openai-compatible`), `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GROQ_API_KEY`, `DEEPSEEK_API_KEY`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, `MISTRAL_API_KEY`. `GITHUB_TOKEN` is used for PR comments and commits, not for inference.
 
 ---

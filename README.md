@@ -66,6 +66,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          persist-credentials: false # Recommended for mode: comment; omit for mode: commit
           # For mode: commit, also add: ref: ${{ github.head_ref }}
 
       - uses: mehmetakifkucukkaya/diff2test@v0
@@ -99,8 +100,9 @@ diff2test init
 
 ## FAQ & Limitations
 
-- **Privacy — what code is sent to the LLM?**
+- **Privacy & Security — what code is sent to the LLM, and are test subprocesses isolated?**
   Only the filtered `git diff`, the changed source file(s), and up to 2 similar existing test files are sent to the provider you configure. For 100% local execution with zero external network calls, use `provider: ollama` or `provider: lmstudio`.
+  Test and coverage subprocesses run with an allowlist-sanitized environment (API keys and `GITHUB_TOKEN` are stripped; extend via `test_env_passthrough` in `.diff2test.yml` if your tests need specific vars). Note that environment sanitization is not a full OS sandbox — for untrusted public PRs, run tests inside a network-isolated container or a separate secret-free job.
 - **Cost:**
   You bring your own key: pick a provider (`openai`, `anthropic`, `gemini`, `deepseek`, `groq`, `openrouter`, `mistral`, `ollama`, `lmstudio`, `openai-compatible`, or `litellm`) and supply its key via `api-key` / `DIFF2TEST_API_KEY` / the provider's own environment variable. The former zero-secret `github` provider (GitHub Models) was retired by GitHub on 2026-07-30 and now fails fast with guidance to pick a BYOK provider.
 - **Supported Languages & Frameworks:**
