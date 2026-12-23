@@ -335,3 +335,44 @@ def test_collect_changes_generic_framework_keeps_mixed_languages(tmp_path: Path)
     cfg = Config(base_ref="main", framework="generic", max_files=10)
     changes = collect_changes(repo, cfg)
     assert {change.language for change in changes} == {"dart", "typescript", "python"}
+
+
+def test_run_pipeline_skips_unchanged_managed_test_and_updates_in_place(tmp_path: Path) -> None:
+    repo = _setup_repo_with_change(tmp_path)
+    cmd = f'"{Path(sys.executable).as_posix()}" -m pytest {{test_path}} -q'
+    cfg = Config(base_ref="main", framework="pytest", test_command=cmd)
+    first_client = FakeLLMClient(
+        ["```python\nfrom src.calc import mul\n\ndef test_mul():\n    assert mul(3, 4) == 12\n```"]
+    )
+
+    first = run_pipeline(repo, cfg, client=first_client)
+    assert len(first) == 1
+    assert first[0].success is True
+    test_file = repo / "tests" / "test_calc.py"
+    assert test_file.is_file()
+    assert "# diff2test:managed source_sha256=" in test_file.read_text(encoding="utf-8")
+
+    # Second run with identical source makes 0 LLM calls and creates no duplicate file.
+    second_client = FakeLLMClient([])
+    second = run_pipeline(repo, cfg, client=second_client)
+    assert second == []
+    assert second_client.calls == []
+    assert not (repo / "tests" / "test_calc_diff2test.py").exists()
+
+    # Modifying the source updates the managed file in place without creating _diff2test.
+    (repo / "src" / "calc.py").write_text(
+        "def mul(a: int, b: int) -> int:\n    return a * b + 1\n",
+        encoding="utf-8",
+    )
+    _git(repo, "add", "src/calc.py")
+    _git(repo, "commit", "-m", "update mul")
+
+    third_client = FakeLLMClient(
+        ["```python\nfrom src.calc import mul\n\ndef test_mul():\n    assert mul(3, 4) == 13\n```"]
+    )
+    third = run_pipeline(repo, cfg, client=third_client)
+    assert len(third) == 1
+    assert third[0].success is True
+    assert third[0].test_path == "tests/test_calc.py"
+    assert "assert mul(3, 4) == 13" in test_file.read_text(encoding="utf-8")
+    assert not (repo / "tests" / "test_calc_diff2test.py").exists()

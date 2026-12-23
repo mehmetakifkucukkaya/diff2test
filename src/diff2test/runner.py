@@ -12,7 +12,13 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from diff2test.context_builder import build_fix_prompt, build_generation_prompt
+from diff2test.context_builder import (
+    build_fix_prompt,
+    build_generation_prompt,
+    compute_source_hash,
+    prepend_managed_header,
+    read_managed_source_hash,
+)
 from diff2test.llm_client import LLMClient, extract_code
 from diff2test.models import Attempt, Config, GenerationResult, TestContext
 from diff2test.profiles import Profile, select_profile
@@ -205,19 +211,25 @@ class TestFileTransaction:
         rel_test_path: Path,
         *,
         keep_on_failure: bool = False,
+        allow_update_managed: bool = False,
     ) -> None:
         self.repo_root = repo_root
         self.rel_test_path = rel_test_path
         self.abs_path = repo_root / rel_test_path
         self.keep_on_failure = keep_on_failure
+        self.allow_update_managed = allow_update_managed
         self._created_dirs: list[Path] = []
         self._committed = False
+        self._original_content: str | None = None
 
     def __enter__(self) -> "TestFileTransaction":
         if self.abs_path.exists():
-            raise FileExistsError(
-                f"Refusing to overwrite existing test file: {self.rel_test_path.as_posix()}"
-            )
+            if self.allow_update_managed and read_managed_source_hash(self.abs_path) is not None:
+                self._original_content = self.abs_path.read_text(encoding="utf-8", errors="replace")
+            else:
+                raise FileExistsError(
+                    f"Refusing to overwrite existing test file: {self.rel_test_path.as_posix()}"
+                )
         missing_dirs: list[Path] = []
         curr = self.abs_path.parent
         while curr != self.repo_root and not curr.exists():
@@ -242,6 +254,9 @@ class TestFileTransaction:
 
     def __exit__(self, exc_type: object, exc: object, tb: object) -> None:
         if self._committed or (self.keep_on_failure and exc_type is None):
+            return
+        if self._original_content is not None:
+            self.abs_path.write_text(self._original_content, encoding="utf-8", newline="\n")
             return
         if self.abs_path.is_file():
             self.abs_path.unlink()
@@ -580,7 +595,13 @@ def generate_with_healing(
     attempts: list[Attempt] = []
     previous_passing_guard_code: str | None = None
 
-    with TestFileTransaction(repo_root, rel_test_path, keep_on_failure=keep_failed) as tx:
+    source_hash = compute_source_hash(ctx.source_code)
+    with TestFileTransaction(
+        repo_root,
+        rel_test_path,
+        keep_on_failure=keep_failed,
+        allow_update_managed=True,
+    ) as tx:
         for attempt_no in range(1, cfg.max_retries + 1):
             messages = (
                 build_generation_prompt(ctx)
@@ -619,7 +640,8 @@ def generate_with_healing(
                 continue
 
             previous_passing_guard_code = code
-            tx.write(code)
+            managed_code = prepend_managed_header(code, ctx.source_file.language, source_hash)
+            tx.write(managed_code)
             exit_code, output = run_tests(repo_root, rel_test_path, cfg)
 
             logger.info(
@@ -662,7 +684,7 @@ def generate_with_healing(
                     test_path=ctx.target_test_path,
                     success=True,
                     attempts=attempts,
-                    final_code=code,
+                    final_code=managed_code,
                 )
 
     return GenerationResult(

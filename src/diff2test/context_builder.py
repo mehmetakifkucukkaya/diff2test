@@ -1,5 +1,6 @@
 """Example test discovery and LLM prompt construction."""
 
+import hashlib
 import re
 from pathlib import Path, PurePosixPath
 
@@ -181,6 +182,51 @@ def _has_concrete_file_pattern(pattern: str) -> bool:
     return "{stem}" in pattern or "{name}" in pattern
 
 
+MANAGED_MARKER_RE = re.compile(r"diff2test:managed\s+source_sha256=([0-9a-f]{16,64})")
+
+
+def compute_source_hash(source_code: str) -> str:
+    """Return a stable short SHA-256 digest of LF-normalized ``source_code``."""
+    normalized = source_code.replace("\r\n", "\n")
+    return hashlib.sha256(normalized.encode("utf-8")).hexdigest()[:16]
+
+
+def read_managed_source_hash(path: Path) -> str | None:
+    """Return the recorded source hash if ``path`` is a ``diff2test``-managed test file."""
+    if not path.is_file():
+        return None
+    try:
+        head_lines = path.read_text(encoding="utf-8", errors="replace").splitlines()[:5]
+    except OSError:
+        return None
+    for line in head_lines:
+        match = MANAGED_MARKER_RE.search(line)
+        if match:
+            return match.group(1)
+    return None
+
+
+def prepend_managed_header(code: str, language: str, source_hash: str) -> str:
+    """Prepend or update the ``diff2test:managed`` header comment on generated test code."""
+    marker = (
+        f"# diff2test:managed source_sha256={source_hash}"
+        if language == "python"
+        else f"// diff2test:managed source_sha256={source_hash}"
+    )
+    lines = code.replace("\r\n", "\n").splitlines()
+    cleaned: list[str] = []
+    for idx, line in enumerate(lines):
+        if idx < 5 and MANAGED_MARKER_RE.search(line):
+            continue
+        cleaned.append(line)
+
+    if cleaned and (cleaned[0].startswith("#!") or cleaned[0].lstrip().startswith("<?php")):
+        out_lines = [cleaned[0], marker, *cleaned[1:]]
+    else:
+        out_lines = [marker, *cleaned]
+    return "\n".join(out_lines).rstrip() + "\n"
+
+
 def resolve_test_path(
     repo_root: Path,
     change: FileChange,
@@ -214,7 +260,8 @@ def resolve_test_path(
     attempt = 0
     while True:
         candidate = _candidate(attempt)
-        if not (repo_root / candidate).exists():
+        full_candidate = repo_root / candidate
+        if not full_candidate.exists() or read_managed_source_hash(full_candidate) is not None:
             return candidate
         attempt += 1
 
