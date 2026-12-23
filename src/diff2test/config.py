@@ -76,6 +76,7 @@ DEFAULT_EXCLUDES: tuple[str, ...] = (
 _POSITIVE_INT_FIELDS = frozenset({"max_files", "max_diff_lines", "max_retries", "test_timeout_sec"})
 _PERCENT_INT_FIELDS = frozenset({"min_changed_line_coverage", "min_mutation_score"})
 _BOOL_FIELDS = frozenset({"quality_check"})
+_LIST_FIELDS = frozenset({"exclude", "test_env_passthrough"})
 _STRING_FIELDS = frozenset(
     {
         "test_command",
@@ -303,11 +304,11 @@ def _validate_config_values(raw: dict[str, Any], *, source: str) -> dict[str, An
                     f"Config '{key}' in {source} must be a boolean, got {type(value).__name__}."
                 )
             validated[key] = value
-        elif key == "exclude":
+        elif key in _LIST_FIELDS:
             if not isinstance(value, (list, tuple)) or not all(
                 isinstance(item, str) for item in value
             ):
-                raise ConfigError(f"Config 'exclude' in {source} must be a list of strings.")
+                raise ConfigError(f"Config '{key}' in {source} must be a list of strings.")
             validated[key] = tuple(value)
         elif key in _STRING_FIELDS:
             if not isinstance(value, str):
@@ -352,6 +353,7 @@ _ENV_MAP: tuple[tuple[str, str], ...] = (
     ("DIFF2TEST_MAX_RETRIES", "max_retries"),
     ("DIFF2TEST_TEST_TIMEOUT_SEC", "test_timeout_sec"),
     ("DIFF2TEST_EXCLUDE", "exclude"),
+    ("DIFF2TEST_TEST_ENV_PASSTHROUGH", "test_env_passthrough"),
     ("DIFF2TEST_EXTRA_INSTRUCTIONS", "extra_instructions"),
     ("DIFF2TEST_QUALITY_CHECK", "quality_check"),
     ("DIFF2TEST_MIN_CHANGED_LINE_COVERAGE", "min_changed_line_coverage"),
@@ -384,7 +386,7 @@ def load_env_config(environ: Mapping[str, str] | None = None) -> dict[str, Any]:
                 raise ConfigError(
                     f"Environment variable {env_key} must be a boolean, got {value!r}."
                 )
-        elif field_name == "exclude":
+        elif field_name in _LIST_FIELDS:
             raw[field_name] = [part.strip() for part in value.split(",") if part.strip()]
         else:
             raw[field_name] = value

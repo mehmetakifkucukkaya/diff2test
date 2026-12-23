@@ -32,6 +32,7 @@ class Config:
     max_retries: int = 3
     test_timeout_sec: int = 300
     exclude: tuple[str, ...] = ()
+    test_env_passthrough: tuple[str, ...] = ()
     extra_instructions: str = ""
     quality_check: bool = False
     min_changed_line_coverage: int | None = None
