@@ -467,7 +467,9 @@ def test_check_quality_thresholds_and_surviving_mutant_strengthening(tmp_path: P
         cfg,
         profile,
     )
-    assert res_fail.final_code == strong_code.strip()
+    assert res_fail.final_code is not None
+    assert "# diff2test:managed source_sha256=" in res_fail.final_code
+    assert strong_code.strip() in res_fail.final_code
     assert res_fail.mutation is not None and res_fail.mutation.killed == 1
 
 
