@@ -4,7 +4,13 @@ import logging
 from collections.abc import Callable
 from pathlib import Path
 
-from diff2test.context_builder import build_context, build_mutation_strengthening_prompt
+from diff2test.context_builder import (
+    build_context,
+    build_mutation_strengthening_prompt,
+    compute_source_hash,
+    prepend_managed_header,
+    read_managed_source_hash,
+)
 from diff2test.git_handler import enrich_with_symbols, filter_changes, get_diff, parse_diff
 from diff2test.llm_client import LLMClient, create_client, extract_code
 from diff2test.models import (
@@ -182,12 +188,17 @@ def _strengthen_surviving_mutants(
 
     improved = False
     try:
-        test_abs.write_text(candidate, encoding="utf-8", newline="\n")
+        managed_candidate = prepend_managed_header(
+            candidate,
+            change.language,
+            compute_source_hash(ctx.source_code),
+        )
+        test_abs.write_text(managed_candidate, encoding="utf-8", newline="\n")
         exit_code, _ = run_tests(repo_root, test_rel, cfg)
         if exit_code == 0:
             new_cov, new_mut = evaluate_test_quality(repo_root, change, test_rel, cfg)
             if new_mut is not None and new_mut.killed > result.mutation.killed:
-                result.final_code = candidate
+                result.final_code = managed_candidate
                 result.coverage = new_cov
                 result.mutation = new_mut
                 improved = True
@@ -277,6 +288,16 @@ def run_pipeline(
     for change in changes:
         profile = profile_for(change)
         ctx = build_context(repo_root, change, cfg, profile=profile)
+        target_abs = repo_root / ctx.target_test_path
+        existing_hash = read_managed_source_hash(target_abs)
+        if existing_hash is not None and existing_hash == compute_source_hash(ctx.source_code):
+            logger.info(
+                "Skipping %s: managed test %s is already up to date (source_sha256=%s).",
+                change.path,
+                ctx.target_test_path,
+                existing_hash,
+            )
+            continue
         result = generate_with_healing(
             repo_root,
             ctx,

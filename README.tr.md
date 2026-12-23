@@ -27,19 +27,32 @@
 1. **Diff & Filtreleme:** `git diff` üzerinden değişen kaynak dosyalarını çıkarır (lockfile, üretilmiş kod, doküman ve mevcut testleri hariç tutar) ve değişen sembolleri bulur.
 2. **Few-Shot Stil Klonlama:** Depodaki en yakın mevcut testleri örnek olarak bağlama ekler; böylece üretilen testler projenizin import, fixture, mock ve isimlendirme alışkanlıklarına uyar.
 3. **Self-Healing Doğrulama:** Üretilen testi işlemsel (transactional) olarak diske yazar, projenin test komutunu çalıştırır ve hata alırsa çıktıyı LLM'e geri besler (`max_retries` kadar). Bu sırada boş test (`assert True`, `skip`, azalan assertion) korumalarını uygular.
-4. **Kalite Kontrolü (`--quality-check` / `quality-check: "true"`):** Değişen satır kapsamını ölçer ve hafif Python AST mutation testing çalıştırır; geçen bir testin öldüremediği mutant kalırsa assertion'ları güçlendirmek için LLM'i tekrar tetikler.
-5. **Güvenli Teslimat:** Yerelde yalnızca geçen testleri bırakır; GitHub Actions'ta tek bir PR özet yorumunu günceller (`comment` modu) veya `[skip ci]` + `Generated-By: diff2test` ile commit atar (`commit` modu).
+4. **Kalite Kontrolü (`--quality-check` / `quality-check: "true"`):** Değişen satır kapsamını ölçer ve hedefli mutation testing çalıştırır (desteklenen dillerde); geçen bir testin öldüremediği mutant kalırsa assertion'ları güçlendirmek için LLM'i tekrar tetikler.
+5. **Güvenli Teslimat:** Yerelde yalnızca geçen testleri bırakır, kendi ürettiği `diff2test:managed` dosyalarını yerinde günceller (insan yazımı testlere dokunmaz); GitHub Actions'ta tek bir PR özet yorumunu günceller (`comment` modu) veya `[skip ci]` + `Generated-By: diff2test` ile commit atar (`commit` modu).
+
+## Dil ve Özellik Desteği
+
+| Dil / Framework | Otomatik Algılama & Test Üretimi | Değişen Satır Kapsamı | Mutation Testing |
+|---|---|---|---|
+| **Python** (`pytest`) | Evet (`python-fastapi`) | Evet (`sys.settrace`) | Evet (AST mutator) |
+| **Dart / Flutter** (`flutter test`) | Evet (`dart-flutter`) | Evet (`lcov.info`) | Evet (satır mutator) |
+| **TypeScript / JS** (`vitest`, `jest`) | Evet (`typescript-vitest`, `typescript-jest`) | Evet (`lcov.info`) | — |
+| **Go** (`go test`) | Evet (`go-testing`) | Evet (`coverprofile`) | — |
+| **Rust** (`cargo test`) | Evet (`rust-cargo`) | — | — |
+| **PHP** (`phpunit`, `pest`) | Evet (`php-phpunit`, `php-pest`) | — | — |
+| **Java / Kotlin** (`maven`, `gradle`) | Evet (`java-junit5`, `kotlin-junit5`) | — | — |
 
 ## Neden diff2test?
 
-| Özellik | **diff2test** | IDE Kodlama Ajanları (Copilot / Cursor / Claude Code) | Genel AI Sohbet |
+| Özellik | **diff2test** | Kodlama Ajanları (Copilot / Cursor / Claude Code) | Genel AI Sohbet |
 |---|---|---|---|
-| Her PR'da CI'da otomatik çalışır | Evet (manuel komut gerekmez) | Manuel / IDE tetikli | Manuel kopyala-yapıştır |
-| `git diff` odaklı + repo test stilini klonlar | Evet (few-shot) | Prompt/bağlama bağlı | Nadiren |
-| Testi çalıştırır, boş test ve assertion azalmasını engeller | Evet (3 deneme) | Yerleşik boş test koruması yok | Hayır |
-| Opsiyonel değişen satır kapsamı + mutation testing + kalite kapısı | Evet (`--quality-check`) | Hayır | Hayır |
-| BYOK veya %100 yerel (`ollama` / `lmstudio`), satıcı kilidi yok | Evet | IDE/aboneliğe bağlı | Sohbet arayüzüne bağlı |
-| İşlemsel yazım & mevcut test dosyalarının üzerine yazmaz | Evet | Mevcut dosyaları değiştirebilir | Riskli |
+| Her PR'da CI'da otomatik çalışır | Evet (manuel komut gerekmez) | İsteğe bağlı / görev tetikli | Manuel kopyala-yapıştır |
+| `git diff` odaklı + repo test stilini klonlar | Evet (few-shot) | Repo bağlamını okuyabilir | Nadiren |
+| Testi çalıştırıp hataları düzeltir | Evet (3 deneme) | Evet (ajan döngüsü) | Hayır |
+| Yerleşik boş test & assertion azalması koruması | Evet (`check_guards`) | Yerleşik kapı yok | Hayır |
+| Opsiyonel değişen satır kapsamı + mutation kapıları | Evet (`--quality-check`) | Yerleşik kapı yok | Hayır |
+| BYOK veya %100 yerel (`ollama` / `lmstudio`), satıcı kilidi yok | Evet | Genelde satıcı/plana bağlı | Sohbet arayüzüne bağlı |
+| İnsan yazımı testlerin üzerine asla yazmaz | Evet (yönetilen imza) | Mevcut dosyaları değiştirebilir | Riskli |
 
 ## Hızlı Başlangıç
 

@@ -52,3 +52,31 @@ def test_transaction_refuses_to_overwrite_existing_file(tmp_path: Path) -> None:
         pass
 
     assert existing.read_text(encoding="utf-8") == "# precious test\n"
+
+
+def test_transaction_updates_managed_file_and_restores_on_rollback(tmp_path: Path) -> None:
+    managed_rel = Path("tests/test_managed.py")
+    managed_abs = tmp_path / managed_rel
+    managed_abs.parent.mkdir(parents=True)
+    original = "# diff2test:managed source_sha256=0123456789abcdef\ndef test_old(): assert 1 == 1\n"
+    managed_abs.write_text(original, encoding="utf-8")
+
+    with TestFileTransaction(tmp_path, managed_rel, allow_update_managed=True) as tx:
+        tx.write("# diff2test:managed source_sha256=fedcba9876543210\ndef test_bad(): pass\n")
+
+    assert managed_abs.read_text(encoding="utf-8") == original
+
+    updated = "# diff2test:managed source_sha256=fedcba9876543210\ndef test_new(): assert 2 == 2\n"
+    with TestFileTransaction(tmp_path, managed_rel, allow_update_managed=True) as tx:
+        tx.write(updated)
+        tx.commit()
+
+    assert managed_abs.read_text(encoding="utf-8") == updated
+
+    human_rel = Path("tests/test_human.py")
+    (tmp_path / human_rel).write_text("# handwritten\n", encoding="utf-8")
+    with (
+        pytest.raises(FileExistsError, match="Refusing to overwrite"),
+        TestFileTransaction(tmp_path, human_rel, allow_update_managed=True),
+    ):
+        pass

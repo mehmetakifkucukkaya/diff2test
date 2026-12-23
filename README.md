@@ -27,19 +27,32 @@ Generated automatically on a real FastAPI PR in [mehmetakifkucukkaya/diff2test-d
 1. **Diff & Filter:** Extracts changed source files from `git diff` (ignoring lockfiles, generated code, docs, and existing tests) and identifies modified symbols.
 2. **Few-Shot Style Cloning:** Finds the closest existing tests in your repository so generated tests match your imports, fixtures, mocks, and naming conventions.
 3. **Self-Healing Verification:** Writes the generated test transactionally, runs your project's test command, and feeds failures back into the LLM (up to `max_retries`) while guarding against hollow tests (`assert True`, skipped tests, or dropped assertions).
-4. **Quality Check (`--quality-check` / `quality-check: "true"`):** Measures changed-line coverage and runs lightweight Python AST mutation testing; if any mutant survives a passing test, the LLM is re-prompted to strengthen the assertions before reporting.
-5. **Safe Delivery:** Keeps only passing tests locally, or posts/updates a single PR report comment (`comment` mode) or commits with `[skip ci]` + `Generated-By: diff2test` (`commit` mode).
+4. **Quality Check (`--quality-check` / `quality-check: "true"`):** Measures changed-line coverage and runs targeted mutation testing (where supported); if any mutant survives a passing test, the LLM is re-prompted to strengthen the assertions before reporting.
+5. **Safe Delivery:** Keeps only passing tests locally, updates its own `diff2test:managed` test files in place (without touching human-written tests), or posts/updates a single PR report comment (`comment` mode) or commits with `[skip ci]` + `Generated-By: diff2test` (`commit` mode).
+
+## Language & Feature Support
+
+| Language / Framework | Auto-Detect & Test Gen | Changed-Line Coverage | Mutation Testing |
+|---|---|---|---|
+| **Python** (`pytest`) | Yes (`python-fastapi`) | Yes (`sys.settrace`) | Yes (AST mutator) |
+| **Dart / Flutter** (`flutter test`) | Yes (`dart-flutter`) | Yes (`lcov.info`) | Yes (line mutator) |
+| **TypeScript / JS** (`vitest`, `jest`) | Yes (`typescript-vitest`, `typescript-jest`) | Yes (`lcov.info`) | — |
+| **Go** (`go test`) | Yes (`go-testing`) | Yes (`coverprofile`) | — |
+| **Rust** (`cargo test`) | Yes (`rust-cargo`) | — | — |
+| **PHP** (`phpunit`, `pest`) | Yes (`php-phpunit`, `php-pest`) | — | — |
+| **Java / Kotlin** (`maven`, `gradle`) | Yes (`java-junit5`, `kotlin-junit5`) | — | — |
 
 ## Why diff2test?
 
-| Capability | **diff2test** | IDE Coding Agents (Copilot / Cursor / Claude Code) | Generic AI Chat |
+| Capability | **diff2test** | Coding Agents (Copilot / Cursor / Claude Code) | Generic AI Chat |
 |---|---|---|---|
-| Runs automatically on every PR in CI | Yes (no manual prompting) | Manual / IDE-triggered | Manual copy-paste |
-| Scoped to `git diff` + clones repo's test style | Yes (few-shot) | Depends on prompt/context | Rarely |
-| Runs tests & self-heals with hollow-test / assertion-drop guards | Yes (up to 3x) | No built-in hollow-test guard | No |
-| Opt-in changed-line coverage + mutation testing + quality gates | Yes (`--quality-check`) | No | No |
-| BYOK or 100% local (`ollama` / `lmstudio`), no vendor lock-in | Yes | Tied to IDE/subscription | Tied to chat UI |
-| Transactional writes & never overwrites existing test files | Yes | Can edit existing files | Risky |
+| Runs automatically on every PR in CI | Yes (no manual prompting) | Optional / task-triggered | Manual copy-paste |
+| Scoped to `git diff` + clones repo's test style | Yes (few-shot) | Can read repo context | Rarely |
+| Runs tests & self-heals failures | Yes (up to 3x) | Yes (agent loop) | No |
+| Built-in hollow-test & assertion-drop guards | Yes (`check_guards`) | No built-in gate | No |
+| Opt-in changed-line coverage + mutation gates | Yes (`--quality-check`) | No built-in gate | No |
+| BYOK or 100% local (`ollama` / `lmstudio`), no lock-in | Yes | Usually tied to vendor/plan | Tied to chat UI |
+| Never overwrites human-written test files | Yes (managed marker) | Can edit existing files | Risky |
 
 ## Quick Start
 
