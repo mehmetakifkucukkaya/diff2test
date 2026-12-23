@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.9.0](https://github.com/mehmetakifkucukkaya/diff2test/compare/v0.8.0...v0.9.0) (2026-12-23)
+
+
+### Features
+
+* managed test updates with source hash cache and README support matrix ([#88](https://github.com/mehmetakifkucukkaya/diff2test/issues/88)) ([b50a9fe](https://github.com/mehmetakifkucukkaya/diff2test/commit/b50a9fea3a0e8ee02e1456d5e3485f8fbd66addf))
+* **runner:** detect and report suspected source bugs during self-healing ([#89](https://github.com/mehmetakifkucukkaya/diff2test/issues/89)) ([833b3bc](https://github.com/mehmetakifkucukkaya/diff2test/commit/833b3bc9ae6272b140707b2d5e35569027543541))
+
+
+### Bug Fixes
+
+* **security:** isolate test and coverage subprocesses from secrets ([#86](https://github.com/mehmetakifkucukkaya/diff2test/issues/86)) ([a33cfd5](https://github.com/mehmetakifkucukkaya/diff2test/commit/a33cfd5bc882394c78df1ca0de21647d512aa93a))
+
 ## [0.8.0](https://github.com/mehmetakifkucukkaya/diff2test/compare/v0.7.4...v0.8.0) (2026-12-13)
 
 
