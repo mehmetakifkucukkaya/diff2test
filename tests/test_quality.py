@@ -1440,3 +1440,38 @@ def test_run_mutation_testing_skips_dart_compile_errors(
     assert result.total == 1
     assert result.killed == 1
     assert result.survived == 0
+
+
+def test_measure_python_coverage_sanitizes_subprocess_env(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    import subprocess as sp
+
+    import diff2test.quality as quality
+
+    src = tmp_path / "src" / "calc.py"
+    src.parent.mkdir(parents=True)
+    src.write_text("def add(a, b):\n    return a + b\n", encoding="utf-8")
+
+    monkeypatch.setenv("GITHUB_TOKEN", "ghp_cov_secret")
+    monkeypatch.setenv("DIFF2TEST_API_KEY", "d2t_cov_secret")
+    monkeypatch.setenv("COV_EXTRA_FLAG", "ok")
+
+    captured_env: dict[str, str] = {}
+
+    def fake_run(cmd, **kwargs):
+        captured_env.update(kwargs.get("env") or {})
+        return sp.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(quality.subprocess, "run", fake_run)
+    quality.measure_python_changed_line_coverage(
+        tmp_path,
+        "src/calc.py",
+        Path("tests/test_calc.py"),
+        {2},
+        test_env_passthrough=("COV_EXTRA_FLAG",),
+    )
+    assert "GITHUB_TOKEN" not in captured_env
+    assert "DIFF2TEST_API_KEY" not in captured_env
+    assert captured_env.get("COV_EXTRA_FLAG") == "ok"

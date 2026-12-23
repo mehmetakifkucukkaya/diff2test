@@ -19,7 +19,7 @@ from diff2test.models import (
     MutantOutcome,
     MutationResult,
 )
-from diff2test.runner import RunnerError, run_tests, split_command
+from diff2test.runner import RunnerError, build_test_env, run_tests, split_command
 
 logger = logging.getLogger(__name__)
 
@@ -153,6 +153,7 @@ def measure_python_changed_line_coverage(
     *,
     test_command: str | None = None,
     timeout_sec: int = 120,
+    test_env_passthrough: tuple[str, ...] = (),
 ) -> CoverageResult:
     """Run pytest with ``sys.settrace`` to verify which changed lines actually execute."""
     abs_source = (repo_root / source_rel_path).resolve()
@@ -197,6 +198,7 @@ def measure_python_changed_line_coverage(
         subprocess.run(
             [py_exe, "-c", harness],
             cwd=repo_root,
+            env=build_test_env(test_env_passthrough),
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -635,6 +637,7 @@ def _measure_dart_changed_line_coverage(
     changed_lines: set[int],
     *,
     timeout_sec: int = 180,
+    test_env_passthrough: tuple[str, ...] = (),
 ) -> CoverageResult | None:
     flutter_exe = shutil.which("flutter") or "flutter"
     with tempfile.TemporaryDirectory() as tmp_dir:
@@ -649,6 +652,7 @@ def _measure_dart_changed_line_coverage(
                     test_rel_path.as_posix(),
                 ],
                 cwd=repo_root,
+                env=build_test_env(test_env_passthrough),
                 capture_output=True,
                 text=True,
                 encoding="utf-8",
@@ -677,6 +681,7 @@ def _measure_go_changed_line_coverage(
     changed_lines: set[int],
     *,
     timeout_sec: int = 180,
+    test_env_passthrough: tuple[str, ...] = (),
 ) -> CoverageResult | None:
     go_exe = shutil.which("go") or "go"
     with tempfile.NamedTemporaryFile(
@@ -687,6 +692,7 @@ def _measure_go_changed_line_coverage(
         res = subprocess.run(
             [go_exe, "test", f"-coverprofile={cov_path}", "./..."],
             cwd=repo_root,
+            env=build_test_env(test_env_passthrough),
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -718,6 +724,7 @@ def _measure_js_ts_changed_line_coverage(
     *,
     framework: str | None,
     timeout_sec: int = 180,
+    test_env_passthrough: tuple[str, ...] = (),
 ) -> CoverageResult | None:
     npx_exe = shutil.which("npx") or "npx"
     if framework == "vitest":
@@ -747,6 +754,7 @@ def _measure_js_ts_changed_line_coverage(
         res = subprocess.run(
             cmd,
             cwd=repo_root,
+            env=build_test_env(test_env_passthrough),
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -792,6 +800,7 @@ def evaluate_test_quality(
                 changed_lines,
                 test_command=cfg.test_command,
                 timeout_sec=cfg.test_timeout_sec,
+                test_env_passthrough=cfg.test_env_passthrough,
             )
         elif change.language == "dart":
             coverage = _measure_dart_changed_line_coverage(
@@ -800,6 +809,7 @@ def evaluate_test_quality(
                 test_rel_path,
                 changed_lines,
                 timeout_sec=cfg.test_timeout_sec,
+                test_env_passthrough=cfg.test_env_passthrough,
             )
         elif change.language == "go":
             coverage = _measure_go_changed_line_coverage(
@@ -807,6 +817,7 @@ def evaluate_test_quality(
                 change.path,
                 changed_lines,
                 timeout_sec=cfg.test_timeout_sec,
+                test_env_passthrough=cfg.test_env_passthrough,
             )
         elif change.language in {"typescript", "javascript"} and cfg.framework in {
             "vitest",
@@ -819,6 +830,7 @@ def evaluate_test_quality(
                 changed_lines,
                 framework=cfg.framework,
                 timeout_sec=cfg.test_timeout_sec,
+                test_env_passthrough=cfg.test_env_passthrough,
             )
 
         if change.language in {"python", "dart"}:

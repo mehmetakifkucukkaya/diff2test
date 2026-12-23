@@ -133,3 +133,24 @@ def test_load_yaml_quality_threshold_validation(tmp_path: Path) -> None:
         (tmp_path / ".diff2test.yml").write_text(bad_yaml, encoding="utf-8")
         with pytest.raises(ConfigError):
             load_yaml_config(tmp_path)
+
+
+def test_load_yaml_and_env_test_env_passthrough(tmp_path: Path) -> None:
+    from diff2test.config import load_env_config
+
+    (tmp_path / ".diff2test.yml").write_text(
+        "test_env_passthrough:\n  - DATABASE_URL\n  - REDIS_URL\n",
+        encoding="utf-8",
+    )
+    loaded = load_yaml_config(tmp_path)
+    assert loaded["test_env_passthrough"] == ("DATABASE_URL", "REDIS_URL")
+
+    (tmp_path / ".diff2test.yml").write_text(
+        "test_env_passthrough: DATABASE_URL\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ConfigError, match="test_env_passthrough"):
+        load_yaml_config(tmp_path)
+
+    env_loaded = load_env_config({"DIFF2TEST_TEST_ENV_PASSTHROUGH": "FOO, BAR ,"})
+    assert env_loaded["test_env_passthrough"] == ("FOO", "BAR")
