@@ -805,7 +805,7 @@ def generate_with_healing(
                 )
 
     if (
-        attempts
+        len(attempts) >= 2
         and not attempts[-1].guard_violations
         and attempts[-1].exit_code not in {0, 124, 127}
     ):
