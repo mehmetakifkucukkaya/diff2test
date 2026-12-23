@@ -3,10 +3,12 @@
 import ast
 import json
 import logging
+import os
 import re
 import shlex
 import shutil
 import subprocess
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -19,6 +21,88 @@ logger = logging.getLogger(__name__)
 
 _ANSI_ESCAPE_RE = re.compile(r"\x1b\[[0-9;]*[mGKHF]")
 _DEFAULT_FORBIDDEN_PATTERNS: tuple[str, ...] = ("assert True",)
+
+SAFE_TEST_ENV_VARS: frozenset[str] = frozenset(
+    {
+        "PATH",
+        "HOME",
+        "USER",
+        "LOGNAME",
+        "SHELL",
+        "TERM",
+        "LANG",
+        "LC_ALL",
+        "LC_CTYPE",
+        "TZ",
+        "TMPDIR",
+        "TEMP",
+        "TMP",
+        "CI",
+        "NO_COLOR",
+        "FORCE_COLOR",
+        "XDG_CACHE_HOME",
+        "XDG_CONFIG_HOME",
+        "XDG_DATA_HOME",
+        "SYSTEMROOT",
+        "WINDIR",
+        "COMSPEC",
+        "PATHEXT",
+        "USERPROFILE",
+        "HOMEDRIVE",
+        "HOMEPATH",
+        "APPDATA",
+        "LOCALAPPDATA",
+        "PROGRAMDATA",
+        "PROGRAMFILES",
+        "PROGRAMFILES(X86)",
+        "COMMONPROGRAMFILES",
+        "SYSTEMDRIVE",
+        "OS",
+        "PROCESSOR_ARCHITECTURE",
+        "NUMBER_OF_PROCESSORS",
+        "VIRTUAL_ENV",
+        "CONDA_PREFIX",
+        "PYTHONPATH",
+        "PYTHONUTF8",
+        "PYTHONIOENCODING",
+        "PYTHONDONTWRITEBYTECODE",
+        "NODE_PATH",
+        "NODE_OPTIONS",
+        "NVM_DIR",
+        "GOPATH",
+        "GOROOT",
+        "GOMODCACHE",
+        "GOCACHE",
+        "CARGO_HOME",
+        "RUSTUP_HOME",
+        "FLUTTER_ROOT",
+        "PUB_CACHE",
+        "DART_SDK",
+        "ANDROID_HOME",
+        "ANDROID_SDK_ROOT",
+        "JAVA_HOME",
+        "GRADLE_USER_HOME",
+        "MAVEN_OPTS",
+        "COMPOSER_HOME",
+        "DOTNET_ROOT",
+    }
+)
+
+
+def build_test_env(
+    passthrough: tuple[str, ...] = (),
+    *,
+    source_env: Mapping[str, str] | None = None,
+) -> dict[str, str]:
+    """Return an allowlist-sanitized environment dict for test and coverage subprocesses."""
+    env = os.environ if source_env is None else source_env
+    if os.name == "nt":
+        allowed_upper = {name.upper() for name in SAFE_TEST_ENV_VARS} | {
+            name.upper() for name in passthrough if name
+        }
+        return {k: v for k, v in env.items() if k.upper() in allowed_upper}
+    allowed = SAFE_TEST_ENV_VARS | {name for name in passthrough if name}
+    return {k: v for k, v in env.items() if k in allowed}
 
 
 class RunnerError(RuntimeError):
@@ -83,6 +167,7 @@ def run_tests(
         completed = subprocess.run(
             cmd,
             cwd=repo_root,
+            env=build_test_env(cfg.test_env_passthrough),
             capture_output=True,
             text=True,
             encoding="utf-8",

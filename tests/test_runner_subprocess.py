@@ -150,3 +150,51 @@ def test_build_command_supports_test_stem_placeholder() -> None:
         "--tests",
         "*",
     ]
+
+
+def test_run_tests_isolates_secrets_and_respects_passthrough(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for secret_name, secret_val in (
+        ("GITHUB_TOKEN", "ghp_secret_123"),
+        ("DIFF2TEST_API_KEY", "d2t_secret_456"),
+        ("OPENAI_API_KEY", "sk_secret_789"),
+        ("ANTHROPIC_API_KEY", "ant_secret_000"),
+        ("DEEPSEEK_API_KEY", "ds_secret_111"),
+    ):
+        monkeypatch.setenv(secret_name, secret_val)
+    monkeypatch.setenv("CUSTOM_TEST_FLAG", "enabled_yes")
+
+    test_file = tmp_path / "tests" / "env_dump.py"
+    test_file.parent.mkdir(parents=True)
+    test_file.write_text(
+        "import json, os; print(json.dumps(dict(os.environ), sort_keys=True))\n",
+        encoding="utf-8",
+    )
+
+    cfg = Config(test_command=f"{_py_exe()} {{test_path}}")
+    code, out = run_tests(tmp_path, Path("tests/env_dump.py"), cfg)
+    assert code == 0
+    for forbidden in (
+        "GITHUB_TOKEN",
+        "DIFF2TEST_API_KEY",
+        "OPENAI_API_KEY",
+        "ANTHROPIC_API_KEY",
+        "DEEPSEEK_API_KEY",
+        "ghp_secret_123",
+        "d2t_secret_456",
+        "sk_secret_789",
+        "CUSTOM_TEST_FLAG",
+    ):
+        assert forbidden not in out
+
+    cfg_pass = Config(
+        test_command=f"{_py_exe()} {{test_path}}",
+        test_env_passthrough=("CUSTOM_TEST_FLAG",),
+    )
+    code_pass, out_pass = run_tests(tmp_path, Path("tests/env_dump.py"), cfg_pass)
+    assert code_pass == 0
+    assert '"CUSTOM_TEST_FLAG": "enabled_yes"' in out_pass
+    assert "GITHUB_TOKEN" not in out_pass
+    assert "DIFF2TEST_API_KEY" not in out_pass
