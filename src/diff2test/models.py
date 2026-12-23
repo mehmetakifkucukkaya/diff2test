@@ -86,6 +86,16 @@ class Attempt:
     guard_violations: list[str] = field(default_factory=list)
 
 
+@dataclass(frozen=True)
+class SuspectedBug:
+    """Potential source-code defect surfaced during self-healing."""
+
+    test_input: str
+    expected: str
+    actual: str
+    reason: str
+
+
 @dataclass
 class GenerationResult:
     """Final outcome of test generation for a single source file."""
@@ -98,6 +108,18 @@ class GenerationResult:
     coverage: "CoverageResult | None" = None
     mutation: "MutationResult | None" = None
     quality_warnings: list[str] = field(default_factory=list)
+    suspected_bugs: list[SuspectedBug] = field(default_factory=list)
+
+    @property
+    def status(self) -> str:
+        """Return human-readable outcome status distinguishing suspected source bugs."""
+        if self.success and self.suspected_bugs:
+            return "PASS (REVIEW)"
+        if self.success:
+            return "PASS"
+        if self.suspected_bugs:
+            return "SUSPECTED_BUG"
+        return "FAIL"
 
 
 @dataclass(frozen=True)

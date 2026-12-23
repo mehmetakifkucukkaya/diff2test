@@ -28,3 +28,18 @@ def test_format_summary_line() -> None:
         GenerationResult(source_path="b.py", test_path="tests/test_b.py", success=False),
     ]
     assert format_summary_line(results) == "Summary: 1 passed, 1 failed (total 2)."
+
+    from diff2test.models import SuspectedBug
+
+    suspected = [
+        GenerationResult(
+            source_path="c.py",
+            test_path="tests/test_c.py",
+            success=False,
+            suspected_bugs=[SuspectedBug("f(1)", "30", "0", "mismatch")],
+        )
+    ]
+    assert (
+        format_summary_line(suspected)
+        == "Summary: 0 passed, 1 failed, 1 suspected bug(s) (total 1)."
+    )
