@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.9.1](https://github.com/mehmetakifkucukkaya/diff2test/compare/v0.9.0...v0.9.1) (2026-12-24)
+
+
+### Bug Fixes
+
+* **runner:** bind managed tests to source/body hashes, report SKIPPED, and scope suspected bugs ([#90](https://github.com/mehmetakifkucukkaya/diff2test/issues/90)) ([c4c0244](https://github.com/mehmetakifkucukkaya/diff2test/commit/c4c0244d1964dac69a06de5df00b34e0e4288a23))
+
 ## [0.9.0](https://github.com/mehmetakifkucukkaya/diff2test/compare/v0.8.0...v0.9.0) (2026-12-23)
 
 
