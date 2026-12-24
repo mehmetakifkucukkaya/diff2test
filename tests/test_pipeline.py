@@ -387,14 +387,14 @@ def test_run_pipeline_skips_unchanged_managed_test_and_updates_in_place(tmp_path
     )
     test_file.write_text(manual_content, encoding="utf-8")
     (repo / "src" / "calc.py").write_text(
-        "def mul(a: int, b: int) -> int:\n    return a * b + 2\n",
+        "def mul(a: int, b: int) -> int:\n    return a * b + 100\n",
         encoding="utf-8",
     )
     _git(repo, "add", "src/calc.py")
     _git(repo, "commit", "-m", "update mul again")
 
     fourth_client = FakeLLMClient(
-        ["```python\nfrom src.calc import mul\n\ndef test_mul():\n    assert mul(3, 4) == 14\n```"]
+        ["```python\nfrom src.calc import mul\n\ndef test_mul():\n    assert mul(3, 4) == 112\n```"]
     )
     fourth = run_pipeline(repo, cfg, client=fourth_client)
     assert len(fourth) == 1
