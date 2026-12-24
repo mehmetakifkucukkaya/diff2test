@@ -109,10 +109,13 @@ class GenerationResult:
     mutation: "MutationResult | None" = None
     quality_warnings: list[str] = field(default_factory=list)
     suspected_bugs: list[SuspectedBug] = field(default_factory=list)
+    skipped: bool = False
 
     @property
     def status(self) -> str:
         """Return human-readable outcome status distinguishing suspected source bugs."""
+        if self.skipped:
+            return "SKIPPED"
         if self.success and self.suspected_bugs:
             return "PASS (REVIEW)"
         if self.success:

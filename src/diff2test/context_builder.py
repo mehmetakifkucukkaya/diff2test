@@ -2,6 +2,7 @@
 
 import hashlib
 import re
+from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
 import yaml
@@ -182,7 +183,19 @@ def _has_concrete_file_pattern(pattern: str) -> bool:
     return "{stem}" in pattern or "{name}" in pattern
 
 
-MANAGED_MARKER_RE = re.compile(r"diff2test:managed\s+source_sha256=([0-9a-f]{16,64})")
+MANAGED_MARKER_RE = re.compile(r"diff2test:managed\b([^\r\n]*)")
+_MANAGED_SOURCE_RE = re.compile(r"(?:^|\s)source=(\S+)")
+_MANAGED_SOURCE_SHA_RE = re.compile(r"(?:^|\s)source_sha256=([0-9a-f]{16,64})")
+_MANAGED_TEST_SHA_RE = re.compile(r"(?:^|\s)test_sha256=([0-9a-f]{16,64})")
+
+
+@dataclass(frozen=True)
+class ManagedHeader:
+    """Metadata recorded in the header comment of a ``diff2test``-managed test file."""
+
+    source_path: str | None
+    source_sha256: str
+    test_sha256: str | None = None
 
 
 def compute_source_hash(source_code: str) -> str:
@@ -191,8 +204,18 @@ def compute_source_hash(source_code: str) -> str:
     return hashlib.sha256(normalized.encode("utf-8")).hexdigest()[:16]
 
 
-def read_managed_source_hash(path: Path) -> str | None:
-    """Return the recorded source hash if ``path`` is a ``diff2test``-managed test file."""
+def _strip_managed_header_lines(code: str) -> list[str]:
+    lines = code.replace("\r\n", "\n").splitlines()
+    cleaned: list[str] = []
+    for idx, line in enumerate(lines):
+        if idx < 5 and MANAGED_MARKER_RE.search(line):
+            continue
+        cleaned.append(line)
+    return cleaned
+
+
+def read_managed_header(path: Path) -> ManagedHeader | None:
+    """Parse ``ManagedHeader`` from ``path`` if it carries a ``diff2test:managed`` marker."""
     if not path.is_file():
         return None
     try:
@@ -200,25 +223,73 @@ def read_managed_source_hash(path: Path) -> str | None:
     except OSError:
         return None
     for line in head_lines:
-        match = MANAGED_MARKER_RE.search(line)
-        if match:
-            return match.group(1)
+        marker_match = MANAGED_MARKER_RE.search(line)
+        if not marker_match:
+            continue
+        tail = marker_match.group(1)
+        src_sha_match = _MANAGED_SOURCE_SHA_RE.search(tail)
+        if not src_sha_match:
+            return None
+        src_match = _MANAGED_SOURCE_RE.search(tail)
+        test_sha_match = _MANAGED_TEST_SHA_RE.search(tail)
+        return ManagedHeader(
+            source_path=src_match.group(1) if src_match else None,
+            source_sha256=src_sha_match.group(1),
+            test_sha256=test_sha_match.group(1) if test_sha_match else None,
+        )
     return None
 
 
-def prepend_managed_header(code: str, language: str, source_hash: str) -> str:
+def read_managed_source_hash(path: Path) -> str | None:
+    """Return the recorded source hash if ``path`` is a ``diff2test``-managed test file."""
+    header = read_managed_header(path)
+    return header.source_sha256 if header is not None else None
+
+
+def is_unmodified_managed_file(
+    path: Path,
+    *,
+    expected_source_path: str | None = None,
+) -> ManagedHeader | None:
+    """Return ``ManagedHeader`` only if ``path`` belongs to ``expected_source_path``."""
+    header = read_managed_header(path)
+    if header is None:
+        return None
+    if expected_source_path is not None:
+        expected_norm = expected_source_path.replace("\\", "/")
+        if header.source_path != expected_norm:
+            return None
+    if header.test_sha256 is not None:
+        try:
+            raw_text = path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return None
+        body_lines = _strip_managed_header_lines(raw_text)
+        body_text = "\n".join(body_lines).rstrip() + "\n"
+        if compute_source_hash(body_text) != header.test_sha256:
+            return None
+    return header
+
+
+def prepend_managed_header(
+    code: str,
+    language: str,
+    source_hash: str,
+    *,
+    source_path: str = "",
+) -> str:
     """Prepend or update the ``diff2test:managed`` header comment on generated test code."""
-    marker = (
-        f"# diff2test:managed source_sha256={source_hash}"
-        if language == "python"
-        else f"// diff2test:managed source_sha256={source_hash}"
-    )
-    lines = code.replace("\r\n", "\n").splitlines()
-    cleaned: list[str] = []
-    for idx, line in enumerate(lines):
-        if idx < 5 and MANAGED_MARKER_RE.search(line):
-            continue
-        cleaned.append(line)
+    cleaned = _strip_managed_header_lines(code)
+    body_text = "\n".join(cleaned).rstrip() + "\n"
+    test_hash = compute_source_hash(body_text)
+    prefix = "#" if language == "python" else "//"
+    fields = []
+    if source_path:
+        norm_source = source_path.replace("\\", "/")
+        fields.append(f"source={norm_source}")
+    fields.append(f"source_sha256={source_hash}")
+    fields.append(f"test_sha256={test_hash}")
+    marker = f"{prefix} diff2test:managed {' '.join(fields)}"
 
     if cleaned and (cleaned[0].startswith("#!") or cleaned[0].lstrip().startswith("<?php")):
         out_lines = [cleaned[0], marker, *cleaned[1:]]
@@ -261,7 +332,11 @@ def resolve_test_path(
     while True:
         candidate = _candidate(attempt)
         full_candidate = repo_root / candidate
-        if not full_candidate.exists() or read_managed_source_hash(full_candidate) is not None:
+        if (
+            not full_candidate.exists()
+            or is_unmodified_managed_file(full_candidate, expected_source_path=change.path)
+            is not None
+        ):
             return candidate
         attempt += 1
 

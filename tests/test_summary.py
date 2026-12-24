@@ -43,3 +43,14 @@ def test_format_summary_line() -> None:
         format_summary_line(suspected)
         == "Summary: 0 passed, 1 failed, 1 suspected bug(s) (total 1)."
     )
+
+    skipped = [
+        GenerationResult(
+            source_path="d.py",
+            test_path="tests/test_d.py",
+            success=True,
+            skipped=True,
+        )
+    ]
+    assert count_results(skipped) == (0, 0)
+    assert format_summary_line(skipped) == "Summary: 0 passed, 0 failed, 1 skipped (total 1)."

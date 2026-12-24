@@ -294,15 +294,54 @@ def test_resolve_test_path_jvm_avoids_collisions(tmp_path: Path) -> None:
 
 
 def test_resolve_test_path_reuses_managed_file_but_skips_human_test(tmp_path: Path) -> None:
+    from diff2test.context_builder import prepend_managed_header
+
     human = tmp_path / "tests" / "test_calc.py"
     human.parent.mkdir(parents=True)
     human.write_text("def test_human(): assert 1 == 1\n", encoding="utf-8")
 
     managed = tmp_path / "tests" / "test_calc_diff2test.py"
     managed.write_text(
-        "# diff2test:managed source_sha256=0123456789abcdef\ndef test_ai(): assert 1 == 1\n",
+        prepend_managed_header(
+            "def test_ai(): assert 1 == 1\n",
+            "python",
+            "0123456789abcdef",
+            source_path="src/calc.py",
+        ),
         encoding="utf-8",
     )
 
     resolved = resolve_test_path(tmp_path, _change("src/calc.py", "python"), "pytest")
     assert resolved.as_posix() == "tests/test_calc_diff2test.py"
+
+    # Same-named source from another directory must NOT overwrite the first source's managed file.
+    other = resolve_test_path(tmp_path, _change("src/other/calc.py", "python"), "pytest")
+    assert other.as_posix() == "tests/test_calc_diff2test_2.py"
+
+    # Manually edited managed file (body hash mismatch) is treated as human-owned.
+    managed.write_text(
+        managed.read_text(encoding="utf-8") + "def test_manual(): assert 2 == 2\n",
+        encoding="utf-8",
+    )
+    edited_target = resolve_test_path(tmp_path, _change("src/calc.py", "python"), "pytest")
+    assert edited_target.as_posix() == "tests/test_calc_diff2test_2.py"
+
+
+def test_resolve_test_path_rust_same_stem_sources_do_not_collide(tmp_path: Path) -> None:
+    from diff2test.context_builder import prepend_managed_header
+
+    first = resolve_test_path(tmp_path, _change("src/a/utils.rs", "rust"), "cargo")
+    assert first.as_posix() == "tests/utils_test.rs"
+    (tmp_path / first).parent.mkdir(parents=True, exist_ok=True)
+    (tmp_path / first).write_text(
+        prepend_managed_header(
+            "#[test] fn a() {}\n",
+            "rust",
+            "0123456789abcdef",
+            source_path="src/a/utils.rs",
+        ),
+        encoding="utf-8",
+    )
+
+    second = resolve_test_path(tmp_path, _change("src/b/utils.rs", "rust"), "cargo")
+    assert second.as_posix() == "tests/utils_diff2test_test.rs"

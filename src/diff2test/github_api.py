@@ -300,7 +300,7 @@ def render_pr_comment(results: list[GenerationResult]) -> str:
                 f"| `{res.source_path}` | `{res.test_path}` | {status} | {len(res.attempts)} |"
             )
 
-    passed = [r for r in results if r.success and r.final_code]
+    passed = [r for r in results if r.success and not r.skipped and r.final_code]
     if passed:
         lines.append("")
         lines.append("### Generated Tests")
@@ -438,7 +438,9 @@ def commit_and_push(
 ) -> list[str]:
     """Commit passing test files with bot identity and ``[skip ci]`` + trailer, then push."""
     passing_results = [
-        res for res in results if res.success and (repo_root / res.test_path).is_file()
+        res
+        for res in results
+        if res.success and not res.skipped and (repo_root / res.test_path).is_file()
     ]
     if not passing_results:
         return []

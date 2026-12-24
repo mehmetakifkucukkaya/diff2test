@@ -299,6 +299,24 @@ def test_render_pr_comment_renders_suspected_source_bugs_section() -> None:
     assert "### Failures" not in body
 
 
+def test_render_pr_comment_lists_skipped_up_to_date_files() -> None:
+    from diff2test.github_api import render_pr_comment
+    from diff2test.models import GenerationResult
+
+    body = render_pr_comment(
+        [
+            GenerationResult(
+                source_path="src/calc.py",
+                test_path="tests/test_calc.py",
+                success=True,
+                skipped=True,
+            )
+        ]
+    )
+    assert "| `src/calc.py` | `tests/test_calc.py` | SKIPPED | 0 |" in body
+    assert "No eligible changed source files found" not in body
+
+
 def test_github_rest_client_detects_429_and_403_header_rate_limit() -> None:
     from diff2test.github_api import GitHubAPIError
 
