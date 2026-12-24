@@ -227,3 +227,17 @@ def test_healing_reports_retry_backoff_mismatch_as_suspected_bug(
     assert bug.test_input == "retryDelay caps at 30"
     assert bug.expected == "30"
     assert bug.actual == "0"
+
+
+def test_detect_expected_value_changes_scopes_by_test_function_name() -> None:
+    from diff2test.runner import detect_expected_value_changes
+
+    prev = (
+        "def test_case_a():\n    result = 10\n    assert result == 10\n\n"
+        "def test_case_b():\n    result = 20\n    assert result == 20\n"
+    )
+    curr = (
+        "def test_case_b():\n    result = 20\n    assert result == 20\n\n"
+        "def test_case_a():\n    result = 10\n    assert result == 10\n"
+    )
+    assert detect_expected_value_changes(prev, curr, "python") == []

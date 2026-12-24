@@ -8,8 +8,8 @@ from diff2test.context_builder import (
     build_context,
     build_mutation_strengthening_prompt,
     compute_source_hash,
+    is_unmodified_managed_file,
     prepend_managed_header,
-    read_managed_source_hash,
 )
 from diff2test.git_handler import enrich_with_symbols, filter_changes, get_diff, parse_diff
 from diff2test.llm_client import LLMClient, create_client, extract_code
@@ -192,6 +192,7 @@ def _strengthen_surviving_mutants(
             candidate,
             change.language,
             compute_source_hash(ctx.source_code),
+            source_path=change.path,
         )
         test_abs.write_text(managed_candidate, encoding="utf-8", newline="\n")
         exit_code, _ = run_tests(repo_root, test_rel, cfg)
@@ -289,13 +290,21 @@ def run_pipeline(
         profile = profile_for(change)
         ctx = build_context(repo_root, change, cfg, profile=profile)
         target_abs = repo_root / ctx.target_test_path
-        existing_hash = read_managed_source_hash(target_abs)
-        if existing_hash is not None and existing_hash == compute_source_hash(ctx.source_code):
+        managed = is_unmodified_managed_file(target_abs, expected_source_path=change.path)
+        if managed is not None and managed.source_sha256 == compute_source_hash(ctx.source_code):
             logger.info(
                 "Skipping %s: managed test %s is already up to date (source_sha256=%s).",
                 change.path,
                 ctx.target_test_path,
-                existing_hash,
+                managed.source_sha256,
+            )
+            results.append(
+                GenerationResult(
+                    source_path=change.path,
+                    test_path=ctx.target_test_path,
+                    success=True,
+                    skipped=True,
+                )
             )
             continue
         result = generate_with_healing(

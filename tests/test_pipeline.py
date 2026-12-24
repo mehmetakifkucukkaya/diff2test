@@ -350,12 +350,16 @@ def test_run_pipeline_skips_unchanged_managed_test_and_updates_in_place(tmp_path
     assert first[0].success is True
     test_file = repo / "tests" / "test_calc.py"
     assert test_file.is_file()
-    assert "# diff2test:managed source_sha256=" in test_file.read_text(encoding="utf-8")
+    assert "# diff2test:managed source=" in test_file.read_text(encoding="utf-8")
 
-    # Second run with identical source makes 0 LLM calls and creates no duplicate file.
+    # Second run with identical source makes 0 LLM calls and reports SKIPPED.
     second_client = FakeLLMClient([])
     second = run_pipeline(repo, cfg, client=second_client)
-    assert second == []
+    assert len(second) == 1
+    assert second[0].success is True
+    assert second[0].skipped is True
+    assert second[0].status == "SKIPPED"
+    assert second[0].attempts == []
     assert second_client.calls == []
     assert not (repo / "tests" / "test_calc_diff2test.py").exists()
 
@@ -376,3 +380,24 @@ def test_run_pipeline_skips_unchanged_managed_test_and_updates_in_place(tmp_path
     assert third[0].test_path == "tests/test_calc.py"
     assert "assert mul(3, 4) == 13" in test_file.read_text(encoding="utf-8")
     assert not (repo / "tests" / "test_calc_diff2test.py").exists()
+
+    # Manually editing the managed test preserves the user's file and writes to _diff2test.
+    manual_content = (
+        test_file.read_text(encoding="utf-8") + "\ndef test_manual():\n    assert True\n"
+    )
+    test_file.write_text(manual_content, encoding="utf-8")
+    (repo / "src" / "calc.py").write_text(
+        "def mul(a: int, b: int) -> int:\n    return a * b + 100\n",
+        encoding="utf-8",
+    )
+    _git(repo, "add", "src/calc.py")
+    _git(repo, "commit", "-m", "update mul again")
+
+    fourth_client = FakeLLMClient(
+        ["```python\nfrom src.calc import mul\n\ndef test_mul():\n    assert mul(3, 4) == 112\n```"]
+    )
+    fourth = run_pipeline(repo, cfg, client=fourth_client)
+    assert len(fourth) == 1
+    assert fourth[0].success is True
+    assert fourth[0].test_path == "tests/test_calc_diff2test.py"
+    assert test_file.read_text(encoding="utf-8") == manual_content

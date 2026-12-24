@@ -16,8 +16,8 @@ from diff2test.context_builder import (
     build_fix_prompt,
     build_generation_prompt,
     compute_source_hash,
+    is_unmodified_managed_file,
     prepend_managed_header,
-    read_managed_source_hash,
 )
 from diff2test.llm_client import LLMClient, extract_code
 from diff2test.models import Attempt, Config, GenerationResult, SuspectedBug, TestContext
@@ -212,19 +212,28 @@ class TestFileTransaction:
         *,
         keep_on_failure: bool = False,
         allow_update_managed: bool = False,
+        expected_source_path: str | None = None,
     ) -> None:
         self.repo_root = repo_root
         self.rel_test_path = rel_test_path
         self.abs_path = repo_root / rel_test_path
         self.keep_on_failure = keep_on_failure
         self.allow_update_managed = allow_update_managed
+        self.expected_source_path = expected_source_path
         self._created_dirs: list[Path] = []
         self._committed = False
         self._original_content: str | None = None
 
     def __enter__(self) -> "TestFileTransaction":
         if self.abs_path.exists():
-            if self.allow_update_managed and read_managed_source_hash(self.abs_path) is not None:
+            if (
+                self.allow_update_managed
+                and is_unmodified_managed_file(
+                    self.abs_path,
+                    expected_source_path=self.expected_source_path,
+                )
+                is not None
+            ):
                 self._original_content = self.abs_path.read_text(encoding="utf-8", errors="replace")
             else:
                 raise FileExistsError(
@@ -598,26 +607,39 @@ def _literal_repr(node: ast.expr) -> str | None:
     return None
 
 
-def _extract_python_expected_constants(code: str) -> dict[str, str]:
+def _extract_python_expected_constants(code: str) -> dict[tuple[str, str], str]:
     try:
         tree = ast.parse(code)
     except SyntaxError:
         return {}
 
-    mapping: dict[str, str] = {}
-    for node in ast.walk(tree):
-        if not isinstance(node, ast.Assert):
-            continue
-        test = node.test
-        if isinstance(test, ast.Compare) and len(test.ops) == 1 and isinstance(test.ops[0], ast.Eq):
-            left = test.left
-            right = test.comparators[0]
-            right_lit = _literal_repr(right)
-            left_lit = _literal_repr(left)
-            if right_lit is not None and left_lit is None:
-                mapping[ast.unparse(left)] = right_lit
-            elif left_lit is not None and right_lit is None:
-                mapping[ast.unparse(right)] = left_lit
+    mapping: dict[tuple[str, str], str] = {}
+
+    def _visit(node: ast.AST, func_name: str = "<module>") -> None:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            for child in ast.iter_child_nodes(node):
+                _visit(child, node.name)
+            return
+        if isinstance(node, ast.Assert):
+            test = node.test
+            if (
+                isinstance(test, ast.Compare)
+                and len(test.ops) == 1
+                and isinstance(test.ops[0], ast.Eq)
+            ):
+                left = test.left
+                right = test.comparators[0]
+                right_lit = _literal_repr(right)
+                left_lit = _literal_repr(left)
+                if right_lit is not None and left_lit is None:
+                    mapping[(func_name, ast.unparse(left))] = right_lit
+                elif left_lit is not None and right_lit is None:
+                    mapping[(func_name, ast.unparse(right))] = left_lit
+            return
+        for child in ast.iter_child_nodes(node):
+            _visit(child, func_name)
+
+    _visit(tree)
     return mapping
 
 
@@ -632,8 +654,8 @@ def detect_expected_value_changes(
     prev_map = _extract_python_expected_constants(previous_code)
     curr_map = _extract_python_expected_constants(current_code)
     bugs: list[SuspectedBug] = []
-    for expr, old_val in prev_map.items():
-        new_val = curr_map.get(expr)
+    for (func_name, expr), old_val in prev_map.items():
+        new_val = curr_map.get((func_name, expr))
         if new_val is not None and new_val != old_val:
             bugs.append(
                 SuspectedBug(
@@ -706,6 +728,7 @@ def generate_with_healing(
         rel_test_path,
         keep_on_failure=keep_failed,
         allow_update_managed=True,
+        expected_source_path=ctx.source_file.path,
     ) as tx:
         for attempt_no in range(1, cfg.max_retries + 1):
             messages = (
@@ -756,7 +779,12 @@ def generate_with_healing(
                         suspected_bugs.append(bug)
 
             previous_passing_guard_code = code
-            managed_code = prepend_managed_header(code, ctx.source_file.language, source_hash)
+            managed_code = prepend_managed_header(
+                code,
+                ctx.source_file.language,
+                source_hash,
+                source_path=ctx.source_file.path,
+            )
             tx.write(managed_code)
             exit_code, output = run_tests(repo_root, rel_test_path, cfg)
 
@@ -856,6 +884,8 @@ def _serialize_result(result: GenerationResult) -> dict[str, Any]:
             "survived": result.mutation.survived,
             "mutation_score_pct": round(result.mutation.mutation_score * 100, 1),
         }
+    if result.skipped:
+        item["skipped"] = True
     if result.quality_warnings:
         item["quality_warnings"] = list(result.quality_warnings)
     if result.suspected_bugs:
@@ -873,12 +903,14 @@ def _serialize_result(result: GenerationResult) -> dict[str, Any]:
 
 def serialize_results(results: list[GenerationResult]) -> dict[str, Any]:
     """Convert ``GenerationResult`` objects into a JSON-serializable summary dictionary."""
-    generated_count = sum(1 for r in results if r.success)
-    failed_count = len(results) - generated_count
+    generated_count = sum(1 for r in results if r.success and not r.skipped)
+    skipped_count = sum(1 for r in results if r.skipped)
+    failed_count = sum(1 for r in results if not r.success)
     suspected_bug_count = sum(1 for r in results if r.suspected_bugs)
     return {
         "total": len(results),
         "generated_count": generated_count,
+        "skipped_count": skipped_count,
         "failed_count": failed_count,
         "suspected_bug_count": suspected_bug_count,
         "results": [_serialize_result(r) for r in results],
