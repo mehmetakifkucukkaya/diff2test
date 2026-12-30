@@ -37,6 +37,18 @@ class TokenUsage:
 
 
 @dataclass(frozen=True)
+class WorkspaceConfig:
+    """Path-scoped configuration for a monorepo subproject."""
+
+    path: str
+    framework: str | None = None
+    test_command: str | None = None
+    profile: str | None = None
+    exclude: tuple[str, ...] = ()
+    extra_instructions: str = ""
+
+
+@dataclass(frozen=True)
 class Config:
     """Resolved runtime configuration for diff2test."""
 
@@ -59,6 +71,7 @@ class Config:
     quality_check: bool = False
     min_changed_line_coverage: int | None = None
     min_mutation_score: int | None = None
+    workspaces: tuple[WorkspaceConfig, ...] = ()
 
 
 @dataclass(frozen=True)

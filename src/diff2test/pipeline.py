@@ -3,8 +3,10 @@
 import logging
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from pathlib import Path
 
+from diff2test.config import resolve_workspace_config
 from diff2test.context_builder import (
     build_context,
     build_mutation_strengthening_prompt,
@@ -22,6 +24,7 @@ from diff2test.models import (
     GenerationResult,
     TestContext,
     TokenUsage,
+    WorkspaceConfig,
 )
 from diff2test.profiles import Profile, load_profile, select_profile
 from diff2test.quality import check_quality_thresholds, evaluate_test_quality
@@ -76,6 +79,67 @@ def _filter_language_family(
     return changes
 
 
+def _match_workspace(
+    path: str,
+    workspaces: tuple[WorkspaceConfig, ...],
+) -> WorkspaceConfig | None:
+    norm = path.replace("\\", "/").lstrip("./")
+    best: WorkspaceConfig | None = None
+    best_len = -1
+    for ws in workspaces:
+        prefix = f"{ws.path}/"
+        if norm.startswith(prefix) and len(ws.path) > best_len:
+            best = ws
+            best_len = len(ws.path)
+    return best
+
+
+def _collect_workspace_batches(
+    repo_root: Path,
+    cfg: Config,
+    *,
+    head_ref: str = "HEAD",
+    working_tree: bool = False,
+) -> list[tuple[WorkspaceConfig, Config, list[FileChange]]]:
+    diff_text = get_diff(repo_root, cfg.base_ref, head_ref, working_tree=working_tree)
+    parsed = parse_diff(diff_text)
+
+    grouped: dict[str, list[FileChange]] = {ws.path: [] for ws in cfg.workspaces}
+    for change in parsed:
+        ws = _match_workspace(change.path, cfg.workspaces)
+        if ws is not None:
+            grouped[ws.path].append(change)
+
+    batches: list[tuple[WorkspaceConfig, Config, list[FileChange]]] = []
+    remaining = cfg.max_files
+    for ws in cfg.workspaces:
+        if remaining <= 0:
+            break
+        ws_changes = grouped.get(ws.path, [])
+        if not ws_changes:
+            continue
+        ws_cfg = resolve_workspace_config(repo_root, cfg, ws)
+        family_filtered = _filter_language_family(ws_changes, ws_cfg.framework, ws_cfg.profile)
+        prefix = f"{ws.path}/"
+        ws_relative = [
+            replace(c, path=c.path.replace("\\", "/")[len(prefix) :]) for c in family_filtered
+        ]
+        filtered_ws = filter_changes(ws_relative, replace(ws_cfg, max_files=remaining))
+        if not filtered_ws:
+            continue
+        repo_relative = [replace(c, path=f"{ws.path}/{c.path}") for c in filtered_ws]
+        enriched = enrich_with_symbols(
+            repo_root,
+            repo_relative,
+            head_ref=head_ref,
+            working_tree=working_tree,
+        )
+        remaining -= len(enriched)
+        batches.append((ws, ws_cfg, enriched))
+
+    return batches
+
+
 def collect_changes(
     repo_root: Path,
     cfg: Config,
@@ -84,6 +148,15 @@ def collect_changes(
     working_tree: bool = False,
 ) -> list[FileChange]:
     """Extract, parse, filter, and enrich changed files between base and head."""
+    if cfg.workspaces:
+        batches = _collect_workspace_batches(
+            repo_root,
+            cfg,
+            head_ref=head_ref,
+            working_tree=working_tree,
+        )
+        return [change for _, _, changes in batches for change in changes]
+
     diff_text = get_diff(repo_root, cfg.base_ref, head_ref, working_tree=working_tree)
     parsed = parse_diff(diff_text)
     family_filtered = _filter_language_family(parsed, cfg.framework, cfg.profile)
@@ -260,24 +333,10 @@ def _process_change(
     return result
 
 
-def run_pipeline(
+def _make_profile_selector(
     repo_root: Path,
     cfg: Config,
-    *,
-    client: LLMClient | None = None,
-    head_ref: str = "HEAD",
-    working_tree: bool = False,
-    dry_run: bool = False,
-    keep_failed: bool = False,
-    full_suite: bool = False,
-    concurrency: int | None = None,
-    report_path: Path | None = None,
-) -> list[GenerationResult]:
-    """Run diff analysis, context building, and self-healing test generation."""
-    changes = collect_changes(repo_root, cfg, head_ref=head_ref, working_tree=working_tree)
-    if not changes:
-        return []
-
+) -> Callable[[FileChange], Profile]:
     explicit_profile = (
         load_profile(cfg.profile, repo_root=repo_root)
         if cfg.profile and cfg.profile != "auto"
@@ -304,6 +363,135 @@ def run_pipeline(
                 change.language,
             )
         return explicit_profile
+
+    return profile_for
+
+
+def _run_workspace_pipeline(
+    repo_root: Path,
+    cfg: Config,
+    *,
+    client: LLMClient | None,
+    head_ref: str,
+    working_tree: bool,
+    dry_run: bool,
+    keep_failed: bool,
+    full_suite: bool,
+    report_path: Path | None,
+) -> list[GenerationResult]:
+    batches = _collect_workspace_batches(
+        repo_root,
+        cfg,
+        head_ref=head_ref,
+        working_tree=working_tree,
+    )
+    if not batches:
+        return []
+
+    llm = None if dry_run else (client if client is not None else create_client(cfg))
+    all_results: list[GenerationResult] = []
+    try:
+        for ws, ws_cfg, repo_changes in batches:
+            ws_root = repo_root / ws.path
+            prefix = f"{ws.path}/"
+            ws_changes = [replace(c, path=c.path[len(prefix) :]) for c in repo_changes]
+            profile_for = _make_profile_selector(ws_root, ws_cfg)
+
+            if dry_run:
+                for change in ws_changes:
+                    profile = profile_for(change)
+                    ctx = build_context(ws_root, change, ws_cfg, profile=profile)
+                    all_results.append(
+                        GenerationResult(
+                            source_path=f"{prefix}{change.path}",
+                            test_path=f"{prefix}{ctx.target_test_path}",
+                            success=True,
+                            attempts=[],
+                            final_code=None,
+                        )
+                    )
+                continue
+
+            if _command_ignores_test_path(ws_cfg):
+                baseline_code, baseline_out = run_tests(ws_root, None, ws_cfg)
+                if baseline_code != 0:
+                    ws_failed = _baseline_failure_results(
+                        ws_root, ws_changes, ws_cfg, profile_for, baseline_code, baseline_out
+                    )
+                    for res in ws_failed:
+                        all_results.append(
+                            replace(
+                                res,
+                                source_path=f"{prefix}{res.source_path}",
+                                test_path=f"{prefix}{res.test_path}",
+                            )
+                        )
+                    continue
+
+            assert llm is not None
+            for change in ws_changes:
+                profile = profile_for(change)
+                ctx = build_context(ws_root, change, ws_cfg, profile=profile)
+                res = _process_change(
+                    ws_root,
+                    change,
+                    profile,
+                    ctx,
+                    llm,
+                    ws_cfg,
+                    keep_failed=keep_failed,
+                    full_suite=full_suite,
+                )
+                all_results.append(
+                    replace(
+                        res,
+                        source_path=f"{prefix}{res.source_path}",
+                        test_path=f"{prefix}{res.test_path}",
+                    )
+                )
+    finally:
+        if client is None and llm is not None:
+            close_fn = getattr(llm, "close", None)
+            if callable(close_fn):
+                close_fn()
+
+    if not dry_run:
+        write_report(repo_root, all_results, report_path=report_path)
+    return all_results
+
+
+def run_pipeline(
+    repo_root: Path,
+    cfg: Config,
+    *,
+    client: LLMClient | None = None,
+    head_ref: str = "HEAD",
+    working_tree: bool = False,
+    dry_run: bool = False,
+    keep_failed: bool = False,
+    full_suite: bool = False,
+    concurrency: int | None = None,
+    report_path: Path | None = None,
+) -> list[GenerationResult]:
+    """Run diff analysis, context building, and self-healing test generation."""
+    if cfg.workspaces:
+        return _run_workspace_pipeline(
+            repo_root,
+            cfg,
+            client=client,
+            head_ref=head_ref,
+            working_tree=working_tree,
+            dry_run=dry_run,
+            keep_failed=keep_failed,
+            full_suite=full_suite,
+            report_path=report_path,
+        )
+
+    changes = collect_changes(repo_root, cfg, head_ref=head_ref, working_tree=working_tree)
+    if not changes:
+        return []
+
+    profile_for = _make_profile_selector(repo_root, cfg)
 
     if dry_run:
         dry_results: list[GenerationResult] = []
