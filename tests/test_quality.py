@@ -1669,3 +1669,116 @@ def test_evaluate_test_quality_invokes_mutation_for_ts_and_go(
     )
     assert cov_go is not None and mut_go is not None and mut_go.killed == 1
     assert called_langs == ["typescript", "go"]
+
+
+def test_run_mutation_testing_uses_git_worktree_and_overlays_dirty_files(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    import diff2test.quality as quality
+
+    def _git(*args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            ["git", *args],
+            cwd=tmp_path,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=True,
+        )
+
+    _git("init")
+    _git("config", "user.email", "test@example.com")
+    _git("config", "user.name", "Test User")
+
+    src = tmp_path / "src" / "calc.py"
+    src.parent.mkdir(parents=True)
+    src.write_text("def sub(a: int, b: int) -> int:\n    return a + b\n", encoding="utf-8")
+    _git("add", "src/calc.py")
+    _git("commit", "-m", "initial")
+
+    # Uncommitted edit on tracked file + untracked test + .dart_tool/package_config.json
+    src.write_text("def sub(a: int, b: int) -> int:\n    return a - b\n", encoding="utf-8")
+    test_file = tmp_path / "tests" / "test_calc.py"
+    test_file.parent.mkdir(parents=True)
+    test_file.write_text("def test_sub():\n    assert True\n", encoding="utf-8")
+    dart_cfg = tmp_path / ".dart_tool" / "package_config.json"
+    dart_cfg.parent.mkdir(parents=True)
+    dart_cfg.write_text('{"configVersion": 2}\n', encoding="utf-8")
+
+    copytree_called = False
+
+    def fail_if_copytree(*_a, **_kw):
+        nonlocal copytree_called
+        copytree_called = True
+        raise AssertionError("shutil.copytree should not be called for git repositories")
+
+    monkeypatch.setattr(quality.shutil, "copytree", fail_if_copytree)
+
+    seen_in_worktree: list[tuple[str, bool, bool]] = []
+
+    def fake_run_tests(root: Path, _test_path: Path, _cfg: Config) -> tuple[int, str]:
+        src_text = (root / "src" / "calc.py").read_text(encoding="utf-8")
+        has_test = (root / "tests" / "test_calc.py").is_file()
+        has_dart_cfg = (root / ".dart_tool" / "package_config.json").is_file()
+        seen_in_worktree.append((src_text, has_test, has_dart_cfg))
+        return (0, "ok") if len(seen_in_worktree) == 1 else (1, "AssertionError")
+
+    monkeypatch.setattr(quality, "run_tests", fake_run_tests)
+
+    result = quality.run_mutation_testing(
+        tmp_path,
+        "src/calc.py",
+        Path("tests/test_calc.py"),
+        {2},
+        Config(framework="pytest", test_command="pytest {test_path}"),
+        language="python",
+        max_mutants=2,
+    )
+
+    assert not copytree_called
+    assert result is not None
+    assert result.total == 1
+    assert result.killed == 1
+    assert len(seen_in_worktree) == 2
+    assert "return a - b" in seen_in_worktree[0][0]
+    assert seen_in_worktree[0][1] is True
+    assert seen_in_worktree[0][2] is True
+
+    worktrees = _git("worktree", "list", "--porcelain").stdout
+    assert worktrees.count("worktree ") == 1
+
+
+def test_isolated_mutation_workspace_falls_back_to_copytree_on_unborn_head(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    import diff2test.quality as quality
+
+    subprocess.run(["git", "init"], cwd=tmp_path, capture_output=True, check=True)
+    src = tmp_path / "src" / "calc.py"
+    src.parent.mkdir(parents=True)
+    src.write_text("def sub(a: int, b: int) -> int:\n    return a - b\n", encoding="utf-8")
+    test_file = tmp_path / "tests" / "test_calc.py"
+    test_file.parent.mkdir(parents=True)
+    test_file.write_text("def test_sub():\n    pass\n", encoding="utf-8")
+
+    real_copytree = quality.shutil.copytree
+    copytree_calls = 0
+
+    def spy_copytree(*args, **kwargs):
+        nonlocal copytree_calls
+        if args and Path(args[0]) == tmp_path:
+            copytree_calls += 1
+        return real_copytree(*args, **kwargs)
+
+    monkeypatch.setattr(quality.shutil, "copytree", spy_copytree)
+
+    with quality._isolated_mutation_workspace(
+        tmp_path, "src/calc.py", Path("tests/test_calc.py")
+    ) as temp_root:
+        assert (temp_root / "src" / "calc.py").is_file()
+        assert (temp_root / "tests" / "test_calc.py").is_file()
+
+    assert copytree_calls == 1

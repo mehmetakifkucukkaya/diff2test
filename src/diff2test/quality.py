@@ -1,6 +1,7 @@
 """Changed-line execution coverage and targeted mutation testing for generated tests."""
 
 import ast
+import contextlib
 import copy
 import json
 import logging
@@ -10,6 +11,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from collections.abc import Iterator
 from pathlib import Path
 
 from diff2test.models import (
@@ -646,6 +648,131 @@ def _unlink_dir_link(link_path: Path | None) -> None:
         pass
 
 
+def _sync_dirty_files_to_worktree(
+    repo_root: Path,
+    worktree_root: Path,
+    source_rel_path: str,
+    test_rel_path: Path,
+) -> None:
+    """Overlay uncommitted/untracked working-tree changes onto a detached git worktree."""
+    res = subprocess.run(
+        ["git", "status", "--porcelain", "-z"],
+        cwd=repo_root,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
+    )
+    if res.returncode == 0 and res.stdout:
+        tokens = res.stdout.split("\0")
+        idx = 0
+        while idx < len(tokens):
+            entry = tokens[idx]
+            idx += 1
+            if len(entry) < 4:
+                continue
+            status_code = entry[:2]
+            rel_str = entry[3:]
+            if status_code[0] in {"R", "C"} or status_code[1] in {"R", "C"}:
+                idx += 1
+            rel_path = Path(rel_str)
+            if any(part in _MUTATION_IGNORE_DIRS for part in rel_path.parts):
+                continue
+            dst = worktree_root / rel_path
+            if status_code[1] == "D":
+                if dst.is_file():
+                    dst.unlink()
+                continue
+            src = repo_root / rel_path
+            if src.is_file():
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(src, dst)
+
+    for rel_item in (Path(source_rel_path), test_rel_path):
+        src = repo_root / rel_item
+        if src.is_file():
+            dst = worktree_root / rel_item
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, dst)
+
+    dart_pkg_src = repo_root / ".dart_tool" / "package_config.json"
+    dart_pkg_dst = worktree_root / ".dart_tool" / "package_config.json"
+    if dart_pkg_src.is_file() and not dart_pkg_dst.exists():
+        dart_pkg_dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(dart_pkg_src, dart_pkg_dst)
+
+
+def _try_create_git_worktree(repo_root: Path, worktree_root: Path) -> bool:
+    """Create a detached git worktree at ``worktree_root``, returning True on success."""
+    if not (repo_root / ".git").exists():
+        return False
+    res = subprocess.run(
+        ["git", "worktree", "add", "--detach", "--quiet", str(worktree_root), "HEAD"],
+        cwd=repo_root,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
+    )
+    if res.returncode == 0 and worktree_root.is_dir():
+        return True
+    if worktree_root.exists():
+        shutil.rmtree(worktree_root, ignore_errors=True)
+    return False
+
+
+def _remove_git_worktree(repo_root: Path, worktree_root: Path) -> None:
+    """Remove a detached git worktree and prune stale worktree metadata if needed."""
+    res = subprocess.run(
+        ["git", "worktree", "remove", "--force", str(worktree_root)],
+        cwd=repo_root,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
+    )
+    if res.returncode != 0 or worktree_root.exists():
+        subprocess.run(
+            ["git", "worktree", "prune"],
+            cwd=repo_root,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+        )
+
+
+@contextlib.contextmanager
+def _isolated_mutation_workspace(
+    repo_root: Path,
+    source_rel_path: str,
+    test_rel_path: Path,
+) -> Iterator[Path]:
+    """Provide an isolated temporary workspace using git worktree with copytree fallback."""
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        temp_root = Path(tmp_dir) / "repo"
+        used_worktree = _try_create_git_worktree(repo_root, temp_root)
+        if used_worktree:
+            _sync_dirty_files_to_worktree(repo_root, temp_root, source_rel_path, test_rel_path)
+        else:
+            shutil.copytree(
+                repo_root,
+                temp_root,
+                symlinks=True,
+                ignore_dangling_symlinks=True,
+                ignore=_mutation_copytree_ignore,
+            )
+        try:
+            yield temp_root
+        finally:
+            if used_worktree:
+                _remove_git_worktree(repo_root, temp_root)
+
+
 def run_mutation_testing(
     repo_root: Path,
     source_rel_path: str,
@@ -681,15 +808,7 @@ def run_mutation_testing(
         return MutationResult(total=0, killed=0, survived=0, outcomes=())
 
     outcomes: list[MutantOutcome] = []
-    with tempfile.TemporaryDirectory() as tmp_dir:
-        temp_root = Path(tmp_dir) / "repo"
-        shutil.copytree(
-            repo_root,
-            temp_root,
-            symlinks=True,
-            ignore_dangling_symlinks=True,
-            ignore=_mutation_copytree_ignore,
-        )
+    with _isolated_mutation_workspace(repo_root, source_rel_path, test_rel_path) as temp_root:
         temp_source = temp_root / source_rel_path
         linked_nm = (
             _link_node_modules(repo_root, temp_root)
