@@ -73,6 +73,7 @@ class TestContext:
     example_tests: tuple[tuple[str, str], ...]
     target_test_path: str
     profile_instructions: str
+    dependency_context: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass

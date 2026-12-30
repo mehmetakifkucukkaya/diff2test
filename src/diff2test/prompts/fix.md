@@ -21,4 +21,7 @@ The previous test attempt (#{attempt_number}) for `{target_test_path}` failed. F
 {source_code}
 ```
 
+## Local Dependencies (Signature Summaries)
+{dependency_context}
+
 Return only a single fenced code block with the corrected, complete contents of `{target_test_path}`.
