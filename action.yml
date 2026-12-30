@@ -39,6 +39,10 @@ inputs:
     description: "Maximum self-healing retry attempts per file (defaults to .diff2test.yml or 3)."
     required: false
     default: ""
+  concurrency:
+    description: "Maximum number of changed files processed in parallel (defaults to .diff2test.yml or 1)."
+    required: false
+    default: ""
   python-version:
     description: "Python version used to install and run diff2test."
     required: false
@@ -120,6 +124,7 @@ runs:
         INPUT_TEST_COMMAND: ${{ inputs.test-command }}
         INPUT_MAX_FILES: ${{ inputs.max-files }}
         INPUT_MAX_RETRIES: ${{ inputs.max-retries }}
+        INPUT_CONCURRENCY: ${{ inputs.concurrency }}
         INPUT_FAIL_ON_ERROR: ${{ inputs.fail-on-error }}
         INPUT_QUALITY_CHECK: ${{ inputs.quality-check }}
       run: |
@@ -148,6 +153,9 @@ runs:
         fi
         if [ -n "$INPUT_MAX_RETRIES" ]; then
           args+=(--max-retries "$INPUT_MAX_RETRIES")
+        fi
+        if [ -n "$INPUT_CONCURRENCY" ]; then
+          args+=(--concurrency "$INPUT_CONCURRENCY")
         fi
         if [ "$INPUT_FAIL_ON_ERROR" = "true" ]; then
           args+=(--fail-on-error)

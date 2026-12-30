@@ -2,6 +2,7 @@
 
 import logging
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from diff2test.context_builder import (
@@ -214,6 +215,51 @@ def _strengthen_surviving_mutants(
             test_abs.write_text(original_code, encoding="utf-8", newline="\n")
 
 
+def _process_change(
+    repo_root: Path,
+    change: FileChange,
+    profile: Profile,
+    ctx: TestContext,
+    llm: LLMClient,
+    cfg: Config,
+    *,
+    keep_failed: bool,
+    full_suite: bool,
+) -> GenerationResult:
+    target_abs = repo_root / ctx.target_test_path
+    managed = is_unmodified_managed_file(target_abs, expected_source_path=change.path)
+    if managed is not None and managed.source_sha256 == compute_source_hash(ctx.source_code):
+        logger.info(
+            "Skipping %s: managed test %s is already up to date (source_sha256=%s).",
+            change.path,
+            ctx.target_test_path,
+            managed.source_sha256,
+        )
+        return GenerationResult(
+            source_path=change.path,
+            test_path=ctx.target_test_path,
+            success=True,
+            skipped=True,
+        )
+
+    result = generate_with_healing(
+        repo_root,
+        ctx,
+        llm,
+        cfg,
+        profile=profile,
+        keep_failed=keep_failed,
+        full_suite=full_suite,
+    )
+    if cfg.quality_check and result.success:
+        cov, mut = evaluate_test_quality(repo_root, change, Path(result.test_path), cfg)
+        result.coverage = cov
+        result.mutation = mut
+        _strengthen_surviving_mutants(repo_root, ctx, change, result, llm, cfg, profile)
+        result.quality_warnings = check_quality_thresholds(result, cfg)
+    return result
+
+
 def run_pipeline(
     repo_root: Path,
     cfg: Config,
@@ -224,6 +270,7 @@ def run_pipeline(
     dry_run: bool = False,
     keep_failed: bool = False,
     full_suite: bool = False,
+    concurrency: int | None = None,
     report_path: Path | None = None,
 ) -> list[GenerationResult]:
     """Run diff analysis, context building, and self-healing test generation."""
@@ -290,48 +337,71 @@ def run_pipeline(
             write_report(repo_root, results, report_path=report_path)
             return results
 
+    requested = max(1, concurrency if concurrency is not None else cfg.concurrency)
+    effective_concurrency = 1
+    prepared: list[tuple[FileChange, Profile, TestContext]] | None = None
+    if requested > 1 and len(changes) > 1:
+        if full_suite:
+            logger.warning("Running sequentially: --full-suite is incompatible with parallel runs.")
+        elif _command_ignores_test_path(cfg):
+            logger.warning(
+                "Running sequentially: test_command %r ignores {test_path}/{test_stem}.",
+                cfg.test_command,
+            )
+        else:
+            candidate_prepared = [
+                (
+                    change,
+                    (prof := profile_for(change)),
+                    build_context(repo_root, change, cfg, profile=prof),
+                )
+                for change in changes
+            ]
+            unique_targets = {ctx.target_test_path for _, _, ctx in candidate_prepared}
+            if len(unique_targets) < len(candidate_prepared):
+                logger.warning(
+                    "Running sequentially: multiple changed files map to the same test path."
+                )
+            else:
+                prepared = candidate_prepared
+                effective_concurrency = min(requested, len(changes))
+
     llm = client if client is not None else create_client(cfg)
     results: list[GenerationResult] = []
     try:
-        for change in changes:
-            profile = profile_for(change)
-            ctx = build_context(repo_root, change, cfg, profile=profile)
-            target_abs = repo_root / ctx.target_test_path
-            managed = is_unmodified_managed_file(target_abs, expected_source_path=change.path)
-            if managed is not None and managed.source_sha256 == compute_source_hash(
-                ctx.source_code
-            ):
-                logger.info(
-                    "Skipping %s: managed test %s is already up to date (source_sha256=%s).",
-                    change.path,
-                    ctx.target_test_path,
-                    managed.source_sha256,
-                )
+        if effective_concurrency > 1 and prepared is not None:
+            with ThreadPoolExecutor(max_workers=effective_concurrency) as executor:
+                futures = [
+                    executor.submit(
+                        _process_change,
+                        repo_root,
+                        change,
+                        profile,
+                        ctx,
+                        llm,
+                        cfg,
+                        keep_failed=keep_failed,
+                        full_suite=full_suite,
+                    )
+                    for change, profile, ctx in prepared
+                ]
+                results = [future.result() for future in futures]
+        else:
+            for change in changes:
+                profile = profile_for(change)
+                ctx = build_context(repo_root, change, cfg, profile=profile)
                 results.append(
-                    GenerationResult(
-                        source_path=change.path,
-                        test_path=ctx.target_test_path,
-                        success=True,
-                        skipped=True,
+                    _process_change(
+                        repo_root,
+                        change,
+                        profile,
+                        ctx,
+                        llm,
+                        cfg,
+                        keep_failed=keep_failed,
+                        full_suite=full_suite,
                     )
                 )
-                continue
-            result = generate_with_healing(
-                repo_root,
-                ctx,
-                llm,
-                cfg,
-                profile=profile,
-                keep_failed=keep_failed,
-                full_suite=full_suite,
-            )
-            if cfg.quality_check and result.success:
-                cov, mut = evaluate_test_quality(repo_root, change, Path(result.test_path), cfg)
-                result.coverage = cov
-                result.mutation = mut
-                _strengthen_surviving_mutants(repo_root, ctx, change, result, llm, cfg, profile)
-                result.quality_warnings = check_quality_thresholds(result, cfg)
-            results.append(result)
     finally:
         if client is None:
             close_fn = getattr(llm, "close", None)
