@@ -16,6 +16,27 @@ class Message:
 
 
 @dataclass(frozen=True)
+class TokenUsage:
+    """LLM token consumption for one or more completion calls."""
+
+    input_tokens: int = 0
+    output_tokens: int = 0
+    cached_input_tokens: int = 0
+
+    @property
+    def total_tokens(self) -> int:
+        """Return sum of input and output tokens."""
+        return self.input_tokens + self.output_tokens
+
+    def __add__(self, other: "TokenUsage") -> "TokenUsage":
+        return TokenUsage(
+            input_tokens=self.input_tokens + other.input_tokens,
+            output_tokens=self.output_tokens + other.output_tokens,
+            cached_input_tokens=self.cached_input_tokens + other.cached_input_tokens,
+        )
+
+
+@dataclass(frozen=True)
 class Config:
     """Resolved runtime configuration for diff2test."""
 
@@ -111,6 +132,7 @@ class GenerationResult:
     quality_warnings: list[str] = field(default_factory=list)
     suspected_bugs: list[SuspectedBug] = field(default_factory=list)
     skipped: bool = False
+    token_usage: "TokenUsage | None" = None
 
     @property
     def status(self) -> str:

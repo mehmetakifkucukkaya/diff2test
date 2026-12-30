@@ -77,6 +77,8 @@ def _print_summary(results: list, *, json_output: bool) -> None:
         if res.mutation is not None:
             mut_pct = round(res.mutation.mutation_score * 100, 1)
             parts.append(f"mut: {res.mutation.killed}/{res.mutation.total} ({mut_pct}%)")
+        if res.token_usage is not None:
+            parts.append(f"tokens: {res.token_usage.total_tokens}")
         typer.echo(f"[{status}] {res.source_path} -> {res.test_path} ({', '.join(parts)})")
         for bug in res.suspected_bugs:
             typer.echo(

@@ -20,7 +20,14 @@ from diff2test.context_builder import (
     prepend_managed_header,
 )
 from diff2test.llm_client import LLMClient, extract_code
-from diff2test.models import Attempt, Config, GenerationResult, SuspectedBug, TestContext
+from diff2test.models import (
+    Attempt,
+    Config,
+    GenerationResult,
+    SuspectedBug,
+    TestContext,
+    TokenUsage,
+)
 from diff2test.polyglot_guards import (
     POLYGLOT_GUARD_LANGUAGES,
     analyze_polyglot_guards,
@@ -765,6 +772,8 @@ def generate_with_healing(
     previous_passing_guard_code: str | None = None
     suspected_bugs: list[SuspectedBug] = []
     seen_bugs: set[tuple[str, str, str]] = set()
+    usage_acc = TokenUsage()
+    has_usage = False
 
     source_hash = compute_source_hash(ctx.source_code)
     with TestFileTransaction(
@@ -781,6 +790,10 @@ def generate_with_healing(
                 else build_fix_prompt(ctx, attempts[-1])
             )
             raw_reply = client.complete(messages)
+            call_usage = getattr(client, "last_usage", None)
+            if isinstance(call_usage, TokenUsage):
+                usage_acc = usage_acc + call_usage
+                has_usage = True
             code = extract_code(raw_reply)
 
             violations = check_guards(
@@ -874,6 +887,7 @@ def generate_with_healing(
                     attempts=attempts,
                     final_code=managed_code,
                     suspected_bugs=suspected_bugs,
+                    token_usage=usage_acc if has_usage else None,
                 )
 
     if (
@@ -895,6 +909,7 @@ def generate_with_healing(
         attempts=attempts,
         final_code=None,
         suspected_bugs=suspected_bugs,
+        token_usage=usage_acc if has_usage else None,
     )
 
 
@@ -942,6 +957,13 @@ def _serialize_result(result: GenerationResult) -> dict[str, Any]:
             }
             for b in result.suspected_bugs
         ]
+    if result.token_usage is not None:
+        item["token_usage"] = {
+            "input_tokens": result.token_usage.input_tokens,
+            "output_tokens": result.token_usage.output_tokens,
+            "cached_input_tokens": result.token_usage.cached_input_tokens,
+            "total_tokens": result.token_usage.total_tokens,
+        }
     return item
 
 
@@ -951,7 +973,7 @@ def serialize_results(results: list[GenerationResult]) -> dict[str, Any]:
     skipped_count = sum(1 for r in results if r.skipped)
     failed_count = sum(1 for r in results if not r.success)
     suspected_bug_count = sum(1 for r in results if r.suspected_bugs)
-    return {
+    payload: dict[str, Any] = {
         "total": len(results),
         "generated_count": generated_count,
         "skipped_count": skipped_count,
@@ -959,6 +981,16 @@ def serialize_results(results: list[GenerationResult]) -> dict[str, Any]:
         "suspected_bug_count": suspected_bug_count,
         "results": [_serialize_result(r) for r in results],
     }
+    usages = [r.token_usage for r in results if r.token_usage is not None]
+    if usages:
+        total_usage = sum(usages, TokenUsage())
+        payload["token_usage"] = {
+            "input_tokens": total_usage.input_tokens,
+            "output_tokens": total_usage.output_tokens,
+            "cached_input_tokens": total_usage.cached_input_tokens,
+            "total_tokens": total_usage.total_tokens,
+        }
+    return payload
 
 
 def write_report(
