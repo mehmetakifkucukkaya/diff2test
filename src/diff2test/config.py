@@ -6,13 +6,13 @@ import logging
 import os
 import re
 from collections.abc import Mapping
-from dataclasses import fields
+from dataclasses import fields, replace
 from pathlib import Path
 from typing import Any
 
 import yaml
 
-from diff2test.models import Config
+from diff2test.models import Config, WorkspaceConfig
 
 logger = logging.getLogger(__name__)
 
@@ -287,6 +287,72 @@ def _validate_percent_int(key: str, value: Any) -> int:
     return value
 
 
+_WORKSPACE_STRING_FIELDS = frozenset({"framework", "test_command", "profile", "extra_instructions"})
+_WORKSPACE_KNOWN_FIELDS = frozenset({"path", "exclude", *_WORKSPACE_STRING_FIELDS})
+
+
+def _normalize_workspace_path(raw_path: str) -> str:
+    norm = raw_path.strip().replace("\\", "/")
+    while norm.startswith("./"):
+        norm = norm[2:]
+    return norm.strip("/")
+
+
+def _validate_workspaces(raw_list: Any, *, source: str) -> tuple[WorkspaceConfig, ...]:
+    if not isinstance(raw_list, (list, tuple)):
+        raise ConfigError(f"Config 'workspaces' in {source} must be a list of mappings.")
+
+    workspaces: list[WorkspaceConfig] = []
+    for idx, item in enumerate(raw_list):
+        if isinstance(item, WorkspaceConfig):
+            norm_path = _normalize_workspace_path(item.path)
+            if not norm_path or ".." in norm_path.split("/"):
+                raise ConfigError(
+                    f"Workspace[{idx}] 'path' in {source} must be a relative path inside repo."
+                )
+            workspaces.append(replace(item, path=norm_path))
+            continue
+
+        if not isinstance(item, dict):
+            raise ConfigError(f"Workspace[{idx}] in {source} must be a mapping.")
+
+        raw_path = item.get("path")
+        if not isinstance(raw_path, str) or not raw_path.strip():
+            raise ConfigError(f"Workspace[{idx}] in {source} requires a non-empty 'path' string.")
+        norm_path = _normalize_workspace_path(raw_path)
+        if not norm_path or ".." in norm_path.split("/"):
+            raise ConfigError(
+                f"Workspace[{idx}] 'path' in {source} must be a relative path inside repo."
+            )
+
+        kwargs: dict[str, Any] = {"path": norm_path}
+        for k, v in item.items():
+            if k == "path":
+                continue
+            if k not in _WORKSPACE_KNOWN_FIELDS:
+                logger.warning("Ignoring unknown workspace key '%s' in %s.", k, source)
+                continue
+            if v is None:
+                continue
+            if k == "exclude":
+                if not isinstance(v, (list, tuple)) or not all(isinstance(x, str) for x in v):
+                    raise ConfigError(
+                        f"Workspace[{idx}] 'exclude' in {source} must be a list of strings."
+                    )
+                kwargs["exclude"] = tuple(v)
+            elif k in _WORKSPACE_STRING_FIELDS:
+                if not isinstance(v, str):
+                    raise ConfigError(
+                        f"Workspace[{idx}] '{k}' in {source} must be a string, "
+                        f"got {type(v).__name__}."
+                    )
+                kwargs[k] = v
+
+        workspaces.append(WorkspaceConfig(**kwargs))
+
+    return tuple(workspaces)
+
+
 def _validate_config_values(raw: dict[str, Any], *, source: str) -> dict[str, Any]:
     """Validate and normalize raw configuration values, warning on unknown keys."""
     validated: dict[str, Any] = {}
@@ -296,7 +362,9 @@ def _validate_config_values(raw: dict[str, Any], *, source: str) -> dict[str, An
             continue
         if value is None:
             continue
-        if key in _POSITIVE_INT_FIELDS:
+        if key == "workspaces":
+            validated[key] = _validate_workspaces(value, source=source)
+        elif key in _POSITIVE_INT_FIELDS:
             validated[key] = _validate_positive_int(key, value)
         elif key in _PERCENT_INT_FIELDS:
             validated[key] = _validate_percent_int(key, value)
@@ -419,3 +487,36 @@ def load_config(
         merged.update(validated_overrides)
 
     return Config(**merged)
+
+
+def resolve_workspace_config(
+    repo_root: Path,
+    base_cfg: Config,
+    workspace: WorkspaceConfig,
+) -> Config:
+    """Build an effective ``Config`` scoped to a monorepo ``workspace``."""
+    ws_root = repo_root / workspace.path
+    det_fw: str | None = None
+    det_cmd: str | None = None
+    if ws_root.is_dir() and (workspace.framework is None or workspace.test_command is None):
+        detected = detect_framework(ws_root)
+        if detected is not None:
+            det_fw, det_cmd = detected
+
+    framework = workspace.framework or det_fw
+    test_command = workspace.test_command or det_cmd
+    profile = workspace.profile or "auto"
+    exclude = (*base_cfg.exclude, *workspace.exclude)
+    extra_parts = [
+        p.strip() for p in (base_cfg.extra_instructions, workspace.extra_instructions) if p.strip()
+    ]
+    extra_instructions = "\n\n".join(extra_parts)
+    return replace(
+        base_cfg,
+        framework=framework,
+        test_command=test_command,
+        profile=profile,
+        exclude=exclude,
+        extra_instructions=extra_instructions,
+        workspaces=(),
+    )
