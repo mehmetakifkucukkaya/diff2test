@@ -36,8 +36,8 @@ Generated automatically on a real FastAPI PR in [mehmetakifkucukkaya/diff2test-d
 |---|---|---|---|
 | **Python** (`pytest`) | Yes (`python-fastapi`) | Yes (`sys.settrace`) | Yes (AST mutator) |
 | **Dart / Flutter** (`flutter test`) | Yes (`dart-flutter`) | Yes (`lcov.info`) | Yes (line mutator) |
-| **TypeScript / JS** (`vitest`, `jest`) | Yes (`typescript-vitest`, `typescript-jest`) | Yes (`lcov.info`) | — |
-| **Go** (`go test`) | Yes (`go-testing`) | Yes (`coverprofile`) | — |
+| **TypeScript / JS** (`vitest`, `jest`) | Yes (`typescript-vitest`, `typescript-jest`) | Yes (`lcov.info`) | Yes (line mutator) |
+| **Go** (`go test`) | Yes (`go-testing`) | Yes (`coverprofile`) | Yes (line mutator) |
 | **Rust** (`cargo test`) | Yes (`rust-cargo`) | — | — |
 | **PHP** (`phpunit`, `pest`) | Yes (`php-phpunit`, `php-pest`) | — | — |
 | **Java / Kotlin** (`maven`, `gradle`) | Yes (`java-junit5`, `kotlin-junit5`) | — | — |
