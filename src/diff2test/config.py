@@ -73,7 +73,9 @@ DEFAULT_EXCLUDES: tuple[str, ...] = (
     "*.ini",
     "*.cfg",
 )
-_POSITIVE_INT_FIELDS = frozenset({"max_files", "max_diff_lines", "max_retries", "test_timeout_sec"})
+_POSITIVE_INT_FIELDS = frozenset(
+    {"max_files", "max_diff_lines", "max_retries", "concurrency", "test_timeout_sec"}
+)
 _PERCENT_INT_FIELDS = frozenset({"min_changed_line_coverage", "min_mutation_score"})
 _BOOL_FIELDS = frozenset({"quality_check"})
 _LIST_FIELDS = frozenset({"exclude", "test_env_passthrough"})
@@ -351,6 +353,7 @@ _ENV_MAP: tuple[tuple[str, str], ...] = (
     ("DIFF2TEST_MAX_FILES", "max_files"),
     ("DIFF2TEST_MAX_DIFF_LINES", "max_diff_lines"),
     ("DIFF2TEST_MAX_RETRIES", "max_retries"),
+    ("DIFF2TEST_CONCURRENCY", "concurrency"),
     ("DIFF2TEST_TEST_TIMEOUT_SEC", "test_timeout_sec"),
     ("DIFF2TEST_EXCLUDE", "exclude"),
     ("DIFF2TEST_TEST_ENV_PASSTHROUGH", "test_env_passthrough"),

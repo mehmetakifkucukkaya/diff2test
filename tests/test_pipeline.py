@@ -401,3 +401,136 @@ def test_run_pipeline_skips_unchanged_managed_test_and_updates_in_place(tmp_path
     assert fourth[0].success is True
     assert fourth[0].test_path == "tests/test_calc_diff2test.py"
     assert test_file.read_text(encoding="utf-8") == manual_content
+
+
+def test_run_pipeline_parallel_execution_preserves_order_and_runs_concurrently(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import threading
+    import time
+
+    from diff2test.models import GenerationResult
+
+    repo = tmp_path / "par_repo"
+    repo.mkdir()
+    _git(repo, "init", "-b", "main")
+    _git(repo, "config", "user.name", "Test User")
+    _git(repo, "config", "user.email", "test@example.com")
+    (repo / "pyproject.toml").write_text("[project]\nname='par'\n", encoding="utf-8")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-m", "initial")
+
+    _git(repo, "checkout", "-b", "feat/par")
+    (repo / "src").mkdir()
+    for name in ("alpha.py", "beta.py", "gamma.py"):
+        (repo / "src" / name).write_text(
+            f"def fn_{name[:-3]}() -> int:\n    return 1\n",
+            encoding="utf-8",
+        )
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-m", "add three files")
+
+    lock = threading.Lock()
+    active = 0
+    max_active = 0
+
+    def fake_generate(repo_root, ctx, client, cfg, **_kwargs):
+        nonlocal active, max_active
+        with lock:
+            active += 1
+            max_active = max(max_active, active)
+        time.sleep(0.08)
+        with lock:
+            active -= 1
+        return GenerationResult(
+            source_path=ctx.source_file.path,
+            test_path=ctx.target_test_path,
+            success=True,
+        )
+
+    monkeypatch.setattr("diff2test.pipeline.generate_with_healing", fake_generate)
+
+    cfg = Config(
+        base_ref="main",
+        framework="pytest",
+        test_command="pytest {test_path}",
+        concurrency=3,
+    )
+    results = run_pipeline(repo, cfg, client=FakeLLMClient([]))
+
+    assert max_active >= 2
+    assert [r.source_path for r in results] == [
+        "src/alpha.py",
+        "src/beta.py",
+        "src/gamma.py",
+    ]
+
+
+def test_run_pipeline_clamps_concurrency_when_unsafe(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import threading
+    import time
+
+    from diff2test.models import GenerationResult
+
+    repo = tmp_path / "clamp_repo"
+    repo.mkdir()
+    _git(repo, "init", "-b", "main")
+    _git(repo, "config", "user.name", "Test User")
+    _git(repo, "config", "user.email", "test@example.com")
+    (repo / "pyproject.toml").write_text("[project]\nname='par'\n", encoding="utf-8")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-m", "initial")
+
+    _git(repo, "checkout", "-b", "feat/clamp")
+    (repo / "src").mkdir()
+    (repo / "src" / "a.py").write_text("def a() -> int:\n    return 1\n", encoding="utf-8")
+    (repo / "src" / "b.py").write_text("def b() -> int:\n    return 2\n", encoding="utf-8")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-m", "add two")
+
+    lock = threading.Lock()
+    active = 0
+    max_active = 0
+
+    def fake_generate(repo_root, ctx, client, cfg, **_kwargs):
+        nonlocal active, max_active
+        with lock:
+            active += 1
+            max_active = max(max_active, active)
+        time.sleep(0.04)
+        with lock:
+            active -= 1
+        return GenerationResult(
+            source_path=ctx.source_file.path,
+            test_path=ctx.target_test_path,
+            success=True,
+        )
+
+    monkeypatch.setattr("diff2test.pipeline.generate_with_healing", fake_generate)
+
+    cfg = Config(
+        base_ref="main", framework="pytest", test_command="pytest {test_path}", concurrency=3
+    )
+    run_pipeline(repo, cfg, client=FakeLLMClient([]), full_suite=True)
+    assert max_active == 1
+
+    # Command ignoring {test_path} also clamps to 1
+    monkeypatch.setattr("diff2test.pipeline.run_tests", lambda *_a, **_kw: (0, "ok"))
+    max_active = 0
+    cfg_global = Config(base_ref="main", framework="pytest", test_command="pytest", concurrency=3)
+    run_pipeline(repo, cfg_global, client=FakeLLMClient([]))
+    assert max_active == 1
+
+
+def test_config_validates_concurrency_from_env_and_overrides(tmp_path: Path) -> None:
+    from diff2test.config import ConfigError, load_config
+
+    cfg = load_config(tmp_path, environ={"DIFF2TEST_CONCURRENCY": "4"})
+    assert cfg.concurrency == 4
+
+    with pytest.raises(ConfigError, match="concurrency"):
+        load_config(tmp_path, overrides={"concurrency": 0})

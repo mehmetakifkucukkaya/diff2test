@@ -51,6 +51,7 @@ class Config:
     max_files: int = 5
     max_diff_lines: int = 500
     max_retries: int = 3
+    concurrency: int = 1
     test_timeout_sec: int = 300
     exclude: tuple[str, ...] = ()
     test_env_passthrough: tuple[str, ...] = ()
