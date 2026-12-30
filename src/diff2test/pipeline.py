@@ -20,6 +20,7 @@ from diff2test.models import (
     FileChange,
     GenerationResult,
     TestContext,
+    TokenUsage,
 )
 from diff2test.profiles import Profile, load_profile, select_profile
 from diff2test.quality import check_quality_thresholds, evaluate_test_quality
@@ -171,6 +172,11 @@ def _strengthen_surviving_mutants(
         raw_reply = llm.complete(
             build_mutation_strengthening_prompt(ctx, original_code, result.mutation)
         )
+        call_usage = getattr(llm, "last_usage", None)
+        if isinstance(call_usage, TokenUsage):
+            result.token_usage = (
+                result.token_usage + call_usage if result.token_usage is not None else call_usage
+            )
         candidate = extract_code(raw_reply)
     except Exception:
         return
@@ -286,43 +292,51 @@ def run_pipeline(
 
     llm = client if client is not None else create_client(cfg)
     results: list[GenerationResult] = []
-    for change in changes:
-        profile = profile_for(change)
-        ctx = build_context(repo_root, change, cfg, profile=profile)
-        target_abs = repo_root / ctx.target_test_path
-        managed = is_unmodified_managed_file(target_abs, expected_source_path=change.path)
-        if managed is not None and managed.source_sha256 == compute_source_hash(ctx.source_code):
-            logger.info(
-                "Skipping %s: managed test %s is already up to date (source_sha256=%s).",
-                change.path,
-                ctx.target_test_path,
-                managed.source_sha256,
-            )
-            results.append(
-                GenerationResult(
-                    source_path=change.path,
-                    test_path=ctx.target_test_path,
-                    success=True,
-                    skipped=True,
+    try:
+        for change in changes:
+            profile = profile_for(change)
+            ctx = build_context(repo_root, change, cfg, profile=profile)
+            target_abs = repo_root / ctx.target_test_path
+            managed = is_unmodified_managed_file(target_abs, expected_source_path=change.path)
+            if managed is not None and managed.source_sha256 == compute_source_hash(
+                ctx.source_code
+            ):
+                logger.info(
+                    "Skipping %s: managed test %s is already up to date (source_sha256=%s).",
+                    change.path,
+                    ctx.target_test_path,
+                    managed.source_sha256,
                 )
+                results.append(
+                    GenerationResult(
+                        source_path=change.path,
+                        test_path=ctx.target_test_path,
+                        success=True,
+                        skipped=True,
+                    )
+                )
+                continue
+            result = generate_with_healing(
+                repo_root,
+                ctx,
+                llm,
+                cfg,
+                profile=profile,
+                keep_failed=keep_failed,
+                full_suite=full_suite,
             )
-            continue
-        result = generate_with_healing(
-            repo_root,
-            ctx,
-            llm,
-            cfg,
-            profile=profile,
-            keep_failed=keep_failed,
-            full_suite=full_suite,
-        )
-        if cfg.quality_check and result.success:
-            cov, mut = evaluate_test_quality(repo_root, change, Path(result.test_path), cfg)
-            result.coverage = cov
-            result.mutation = mut
-            _strengthen_surviving_mutants(repo_root, ctx, change, result, llm, cfg, profile)
-            result.quality_warnings = check_quality_thresholds(result, cfg)
-        results.append(result)
+            if cfg.quality_check and result.success:
+                cov, mut = evaluate_test_quality(repo_root, change, Path(result.test_path), cfg)
+                result.coverage = cov
+                result.mutation = mut
+                _strengthen_surviving_mutants(repo_root, ctx, change, result, llm, cfg, profile)
+                result.quality_warnings = check_quality_thresholds(result, cfg)
+            results.append(result)
+    finally:
+        if client is None:
+            close_fn = getattr(llm, "close", None)
+            if callable(close_fn):
+                close_fn()
 
     write_report(repo_root, results, report_path=report_path)
     return results

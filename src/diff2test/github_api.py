@@ -11,7 +11,7 @@ from typing import Any
 import httpx
 
 from diff2test.git_handler import detect_language
-from diff2test.models import GenerationResult, PRContext
+from diff2test.models import GenerationResult, PRContext, TokenUsage
 
 logger = logging.getLogger(__name__)
 
@@ -351,6 +351,22 @@ def render_pr_comment(results: list[GenerationResult]) -> str:
         lines.append("### Quality Gate Warnings")
         for src_path, warn in warnings:
             lines.append(f"- `{src_path}`: {warn}")
+
+    usages = [r.token_usage for r in results if r.token_usage is not None]
+    if usages:
+        tot = sum(usages, TokenUsage())
+        if tot.total_tokens > 0:
+            if tot.cached_input_tokens > 0:
+                lines.append(
+                    f"\nToken usage: {tot.input_tokens:,} input "
+                    f"({tot.cached_input_tokens:,} cached) / "
+                    f"{tot.output_tokens:,} output ({tot.total_tokens:,} total)"
+                )
+            else:
+                lines.append(
+                    f"\nToken usage: {tot.input_tokens:,} input / "
+                    f"{tot.output_tokens:,} output ({tot.total_tokens:,} total)"
+                )
 
     lines.extend(
         [

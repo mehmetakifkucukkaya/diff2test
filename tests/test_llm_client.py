@@ -1,5 +1,7 @@
 """Unit tests for LLM client protocol, factory, and HTTP client."""
 
+from pathlib import Path
+
 import pytest
 
 from diff2test.llm_client import LLMClient, LLMError, create_client
@@ -352,7 +354,13 @@ def test_anthropic_client_success_and_system_extraction() -> None:
         "model": "claude-sonnet-4-20250514",
         "max_tokens": 4096,
         "temperature": 0.2,
-        "system": "sys1\n\nsys2",
+        "system": [
+            {
+                "type": "text",
+                "text": "sys1\n\nsys2",
+                "cache_control": {"type": "ephemeral"},
+            }
+        ],
         "messages": [{"role": "user", "content": "write test"}],
     }
 
@@ -508,3 +516,206 @@ def test_create_client_with_fallback_model_and_provider() -> None:
     assert isinstance(cross_prov.fallback, OpenAICompatibleClient)
     assert cross_prov.fallback.base_url == "https://api.groq.com/openai/v1"
     assert cross_prov.fallback.api_key == "gsk_456"
+
+
+def test_openai_client_connection_pooling_and_usage_tracking() -> None:
+    import httpx
+
+    from diff2test.llm_client import OpenAICompatibleClient
+    from diff2test.models import Message, TokenUsage
+
+    responses = iter(
+        [
+            {
+                "choices": [{"message": {"content": "first"}}],
+                "usage": {
+                    "prompt_tokens": 120,
+                    "completion_tokens": 30,
+                    "prompt_tokens_details": {"cached_tokens": 80},
+                },
+            },
+            {
+                "choices": [{"message": {"content": "second"}}],
+                "usage": {"prompt_tokens": 50, "completion_tokens": 10},
+            },
+        ]
+    )
+
+    client = OpenAICompatibleClient(
+        base_url="https://api.example.com/v1",
+        model="gpt-4o-mini",
+        api_key="k",
+        transport=httpx.MockTransport(lambda _: httpx.Response(200, json=next(responses))),
+        sleep_fn=lambda _: None,
+    )
+    with client:
+        assert client.complete([Message(role="user", content="1")]) == "first"
+        first_pool = client._http_client
+        assert first_pool is not None
+        assert client.last_usage == TokenUsage(
+            input_tokens=120, output_tokens=30, cached_input_tokens=80
+        )
+
+        assert client.complete([Message(role="user", content="2")]) == "second"
+        assert client._http_client is first_pool
+        assert client.last_usage == TokenUsage(
+            input_tokens=50, output_tokens=10, cached_input_tokens=0
+        )
+        assert client.total_usage == TokenUsage(
+            input_tokens=170, output_tokens=40, cached_input_tokens=80
+        )
+
+    assert client._http_client is None
+
+
+def test_anthropic_client_pooling_usage_and_caching_toggle() -> None:
+    import json
+
+    import httpx
+
+    from diff2test.llm_client import AnthropicClient
+    from diff2test.models import Message, TokenUsage
+
+    bodies: list[dict[str, object]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        bodies.append(json.loads(request.content.decode("utf-8")))
+        return httpx.Response(
+            200,
+            json={
+                "content": [{"type": "text", "text": "ok"}],
+                "usage": {
+                    "input_tokens": 200,
+                    "output_tokens": 45,
+                    "cache_read_input_tokens": 150,
+                },
+            },
+        )
+
+    client = AnthropicClient(
+        model="claude-sonnet-4-20250514",
+        api_key="ant-key",
+        enable_prompt_caching=False,
+        transport=httpx.MockTransport(handler),
+        sleep_fn=lambda _: None,
+    )
+    assert (
+        client.complete([Message(role="system", content="sys"), Message(role="user", content="u")])
+        == "ok"
+    )
+    assert bodies[0]["system"] == "sys"
+    assert client.last_usage == TokenUsage(
+        input_tokens=200, output_tokens=45, cached_input_tokens=150
+    )
+    pool = client._http_client
+    assert pool is not None
+    client.complete([Message(role="user", content="u2")])
+    assert client._http_client is pool
+    client.close()
+    assert client._http_client is None
+
+
+def test_fallback_client_propagates_usage_and_close() -> None:
+    from diff2test.llm_client import FallbackLLMClient, LLMRateLimitError
+    from diff2test.models import Message, TokenUsage
+
+    class _TrackedClient:
+        def __init__(self, reply: str, usage: TokenUsage, *, fail: bool = False) -> None:
+            self.reply = reply
+            self.usage = usage
+            self.fail = fail
+            self.last_usage: TokenUsage | None = None
+            self.closed = False
+
+        def complete(self, messages):
+            if self.fail:
+                raise LLMRateLimitError("429")
+            self.last_usage = self.usage
+            return self.reply
+
+        def close(self) -> None:
+            self.closed = True
+
+    p = _TrackedClient("p", TokenUsage(), fail=True)
+    f = _TrackedClient("fb", TokenUsage(input_tokens=30, output_tokens=12, cached_input_tokens=10))
+    fb = FallbackLLMClient(primary=p, fallback=f)
+    assert fb.complete([Message(role="user", content="hi")]) == "fb"
+    assert fb.last_usage == TokenUsage(input_tokens=30, output_tokens=12, cached_input_tokens=10)
+    assert fb.total_usage == TokenUsage(input_tokens=30, output_tokens=12, cached_input_tokens=10)
+    fb.close()
+    assert p.closed and f.closed
+
+
+def test_token_usage_in_healing_report_and_pr_comment(tmp_path: Path, monkeypatch) -> None:
+    from diff2test.github_api import render_pr_comment
+    from diff2test.models import FileChange, GenerationResult, Hunk, TestContext, TokenUsage
+    from diff2test.runner import generate_with_healing, serialize_results
+
+    src = tmp_path / "src" / "calc.py"
+    src.parent.mkdir(parents=True)
+    src.write_text("def add(a: int, b: int) -> int:\n    return a + b\n", encoding="utf-8")
+
+    ctx = TestContext(
+        source_file=FileChange(
+            path="src/calc.py",
+            status="M",
+            hunks=(Hunk(1, 1, 1, 1, added_lines=((2, "    return a + b"),)),),
+            language="python",
+            changed_symbols=("add",),
+        ),
+        source_code="def add(a: int, b: int) -> int:\n    return a + b\n",
+        example_tests=(),
+        target_test_path="tests/test_calc.py",
+        profile_instructions="Use pytest.",
+    )
+
+    class _UsageLLM:
+        def __init__(self) -> None:
+            self.last_usage: TokenUsage | None = None
+            self.calls = 0
+
+        def complete(self, messages) -> str:
+            self.calls += 1
+            self.last_usage = TokenUsage(input_tokens=100, output_tokens=25, cached_input_tokens=40)
+            return (
+                "```python\nfrom src.calc import add\n"
+                "def test_add():\n    assert add(1, 2) == 3\n```"
+            )
+
+    outcomes = iter([(1, "failed"), (0, "1 passed")])
+    monkeypatch.setattr("diff2test.runner.run_tests", lambda *_a, **_kw: next(outcomes))
+
+    res = generate_with_healing(
+        tmp_path,
+        ctx,
+        _UsageLLM(),
+        Config(framework="pytest", test_command="pytest {test_path}", max_retries=2),
+    )
+    assert res.success is True
+    assert res.token_usage == TokenUsage(input_tokens=200, output_tokens=50, cached_input_tokens=80)
+
+    report = serialize_results([res])
+    assert report["token_usage"] == {
+        "input_tokens": 200,
+        "output_tokens": 50,
+        "cached_input_tokens": 80,
+        "total_tokens": 250,
+    }
+    assert report["results"][0]["token_usage"]["total_tokens"] == 250
+
+    no_usage_report = serialize_results(
+        [GenerationResult(source_path="a.py", test_path="t.py", success=True)]
+    )
+    assert "token_usage" not in no_usage_report
+
+    comment_cached = render_pr_comment([res])
+    assert "Token usage: 200 input (80 cached) / 50 output (250 total)" in comment_cached
+
+    res_uncached = GenerationResult(
+        source_path="src/calc.py",
+        test_path="tests/test_calc.py",
+        success=True,
+        token_usage=TokenUsage(input_tokens=1000, output_tokens=200),
+    )
+    comment_uncached = render_pr_comment([res_uncached])
+    assert "Token usage: 1,000 input / 200 output (1,200 total)" in comment_uncached
