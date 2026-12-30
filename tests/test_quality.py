@@ -1478,3 +1478,194 @@ def test_measure_python_coverage_sanitizes_subprocess_env(
     assert "GITHUB_TOKEN" not in captured_env
     assert "DIFF2TEST_API_KEY" not in captured_env
     assert captured_env.get("COV_EXTRA_FLAG") == "ok"
+
+
+def test_generate_ts_js_mutants_handles_strict_equality_strings_and_type_lines() -> None:
+    from diff2test.quality import generate_ts_js_mutants
+
+    ts_src = (
+        "import { Foo } from './foo';\n"
+        "interface Cfg { active: boolean; }\n"
+        "export function check(a: number, b: number): boolean {\n"
+        "  const msg = `a === b && true`; // a + b\n"
+        "  if (a === b && a >= 10) {\n"
+        "    return true;\n"
+        "  }\n"
+        "  return a + b === 0;\n"
+        "}\n"
+    )
+    mutants = generate_ts_js_mutants(ts_src, {1, 2, 4, 5, 6, 8}, max_mutants=10)
+    descs = [desc for _, desc, _ in mutants]
+    lines_hit = {line for line, _, _ in mutants}
+
+    assert 1 not in lines_hit
+    assert 2 not in lines_hit
+    assert 4 not in lines_hit
+    assert "=== -> !==" in descs
+    assert "&& -> ||" in descs
+    assert ">= -> <" in descs
+    assert "true -> false" in descs
+    assert "+ -> -" in descs
+
+
+def test_generate_go_mutants_handles_operators_raw_strings_and_headers() -> None:
+    from diff2test.quality import generate_go_mutants
+
+    go_src = (
+        "package calc\n"
+        'import "fmt"\n'
+        "const limit = 10\n"
+        "func Check(a int) bool {\n"
+        "  raw := `a == 1 && true` // a + 1\n"
+        "  if a >= 10 && a == 20 {\n"
+        "    return true\n"
+        "  }\n"
+        "  return a + 1 == 0\n"
+        "}\n"
+    )
+    mutants = generate_go_mutants(go_src, {1, 2, 3, 5, 6, 7, 9}, max_mutants=10)
+    descs = [desc for _, desc, _ in mutants]
+    lines_hit = {line for line, _, _ in mutants}
+
+    assert not ({1, 2, 3, 5} & lines_hit)
+    assert ">= -> <" in descs
+    assert "&& -> ||" in descs
+    assert "== -> !=" in descs
+    assert "true -> false" in descs
+    assert "+ -> -" in descs
+
+
+def test_is_compile_error_output_for_ts_js_and_go(tmp_path: Path, monkeypatch) -> None:
+    import diff2test.quality as quality
+
+    assert quality._is_compile_error_output("src/a.ts(2,5): error TS2365: Operator", "typescript")
+    assert quality._is_compile_error_output("SyntaxError: Unexpected token", "javascript")
+    assert quality._is_compile_error_output("Transform failed with 1 error", "typescript")
+    assert quality._is_compile_error_output("FAIL pkg/a [build failed]", "go")
+    assert quality._is_compile_error_output("invalid operation: mismatched types", "go")
+    assert not quality._is_compile_error_output("AssertionError: expected 2 to be 3", "typescript")
+
+    src = tmp_path / "calc.go"
+    src.write_text("package calc\nfunc F(a int) int {\n  return a + 1\n}\n", encoding="utf-8")
+    (tmp_path / "calc_test.go").write_text("package calc\n", encoding="utf-8")
+
+    responses = iter(
+        [
+            (0, "PASS"),
+            (2, "FAIL pkg/calc [build failed]"),
+            (1, "--- FAIL: TestF\n    got 0, want 2"),
+        ]
+    )
+    monkeypatch.setattr(quality, "run_tests", lambda *_a, **_kw: next(responses))
+    # Force two mutants on line 3 by adding another operator
+    src.write_text("package calc\nfunc F(a int) bool {\n  return a + 1 == 2\n}\n", encoding="utf-8")
+    res = quality.run_mutation_testing(
+        tmp_path,
+        "calc.go",
+        Path("calc_test.go"),
+        {3},
+        Config(framework="go", test_command="go test ./..."),
+        language="go",
+        max_mutants=2,
+    )
+    assert res is not None
+    assert res.total == 1
+    assert res.killed == 1
+
+
+def test_run_mutation_testing_ts_links_and_unlinks_node_modules_safely(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    import diff2test.quality as quality
+
+    nm_pkg = tmp_path / "node_modules" / "pkg"
+    nm_pkg.mkdir(parents=True)
+    nm_index = nm_pkg / "index.js"
+    nm_index.write_text("module.exports = 1;\n", encoding="utf-8")
+
+    src = tmp_path / "src" / "calc.ts"
+    src.parent.mkdir(parents=True)
+    src.write_text("export function add(a: number, b: number) {\n  return a + b;\n}\n", "utf-8")
+    test_file = tmp_path / "tests" / "calc.test.ts"
+    test_file.parent.mkdir(parents=True)
+    test_file.write_text("test('add', () => {});\n", encoding="utf-8")
+
+    saw_linked_pkg: list[bool] = []
+
+    def fake_run_tests(root: Path, _test_path: Path, _cfg: Config) -> tuple[int, str]:
+        saw_linked_pkg.append((root / "node_modules" / "pkg" / "index.js").is_file())
+        return (0, "ok") if len(saw_linked_pkg) == 1 else (1, "AssertionError")
+
+    monkeypatch.setattr(quality, "run_tests", fake_run_tests)
+
+    res = quality.run_mutation_testing(
+        tmp_path,
+        "src/calc.ts",
+        Path("tests/calc.test.ts"),
+        {2},
+        Config(framework="vitest", test_command="npx vitest run {test_path}"),
+        language="typescript",
+        max_mutants=2,
+    )
+    assert res is not None
+    assert res.total == 1
+    assert res.killed == 1
+    assert saw_linked_pkg == [True, True]
+    assert nm_index.is_file()
+    assert nm_index.read_text(encoding="utf-8") == "module.exports = 1;\n"
+
+
+def test_evaluate_test_quality_invokes_mutation_for_ts_and_go(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    import diff2test.quality as quality
+    from diff2test.models import CoverageResult, FileChange, Hunk, MutationResult
+
+    monkeypatch.setattr(
+        quality,
+        "_measure_js_ts_changed_line_coverage",
+        lambda *_a, **_kw: CoverageResult(changed_lines=(2,), executed_lines=(2,)),
+    )
+    monkeypatch.setattr(
+        quality,
+        "_measure_go_changed_line_coverage",
+        lambda *_a, **_kw: CoverageResult(changed_lines=(2,), executed_lines=(2,)),
+    )
+    called_langs: list[str] = []
+
+    def fake_mut(*_a, **kwargs) -> MutationResult:
+        called_langs.append(kwargs["language"])
+        return MutationResult(total=1, killed=1, survived=0)
+
+    monkeypatch.setattr(quality, "run_mutation_testing", fake_mut)
+
+    ts_change = FileChange(
+        path="src/calc.ts",
+        status="M",
+        hunks=(Hunk(1, 1, 1, 2, added_lines=((2, "  return a + b;"),)),),
+        language="typescript",
+    )
+    cov_ts, mut_ts = quality.evaluate_test_quality(
+        tmp_path,
+        ts_change,
+        Path("tests/calc.test.ts"),
+        Config(framework="vitest", quality_check=True),
+    )
+    assert cov_ts is not None and mut_ts is not None and mut_ts.killed == 1
+
+    go_change = FileChange(
+        path="calc.go",
+        status="M",
+        hunks=(Hunk(1, 1, 1, 2, added_lines=((2, "  return a + b"),)),),
+        language="go",
+    )
+    cov_go, mut_go = quality.evaluate_test_quality(
+        tmp_path,
+        go_change,
+        Path("calc_test.go"),
+        Config(framework="go", quality_check=True),
+    )
+    assert cov_go is not None and mut_go is not None and mut_go.killed == 1
+    assert called_langs == ["typescript", "go"]

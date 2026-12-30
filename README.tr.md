@@ -36,8 +36,8 @@
 |---|---|---|---|
 | **Python** (`pytest`) | Evet (`python-fastapi`) | Evet (`sys.settrace`) | Evet (AST mutator) |
 | **Dart / Flutter** (`flutter test`) | Evet (`dart-flutter`) | Evet (`lcov.info`) | Evet (satır mutator) |
-| **TypeScript / JS** (`vitest`, `jest`) | Evet (`typescript-vitest`, `typescript-jest`) | Evet (`lcov.info`) | — |
-| **Go** (`go test`) | Evet (`go-testing`) | Evet (`coverprofile`) | — |
+| **TypeScript / JS** (`vitest`, `jest`) | Evet (`typescript-vitest`, `typescript-jest`) | Evet (`lcov.info`) | Evet (satır mutator) |
+| **Go** (`go test`) | Evet (`go-testing`) | Evet (`coverprofile`) | Evet (satır mutator) |
 | **Rust** (`cargo test`) | Evet (`rust-cargo`) | — | — |
 | **PHP** (`phpunit`, `pest`) | Evet (`php-phpunit`, `php-pest`) | — | — |
 | **Java / Kotlin** (`maven`, `gradle`) | Evet (`java-junit5`, `kotlin-junit5`) | — | — |

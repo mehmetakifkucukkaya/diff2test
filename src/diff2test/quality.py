@@ -4,6 +4,7 @@ import ast
 import copy
 import json
 import logging
+import os
 import re
 import shutil
 import subprocess
@@ -54,6 +55,40 @@ _DART_OP_SWAPS: tuple[tuple[str, str, str], ...] = (
     (" || ", " && ", "|| -> &&"),
     (" + ", " - ", "+ -> -"),
     (" - ", " + ", "- -> +"),
+    ("true", "false", "true -> false"),
+    ("false", "true", "false -> true"),
+)
+
+_TS_JS_OP_SWAPS: tuple[tuple[str, str, str], ...] = (
+    (" === ", " !== ", "=== -> !=="),
+    (" !== ", " === ", "!== -> ==="),
+    (" == ", " != ", "== -> !="),
+    (" != ", " == ", "!= -> =="),
+    (" >= ", " < ", ">= -> <"),
+    (" <= ", " > ", "<= -> >"),
+    (" > ", " <= ", "> -> <="),
+    (" < ", " >= ", "< -> >="),
+    (" && ", " || ", "&& -> ||"),
+    (" || ", " && ", "|| -> &&"),
+    (" + ", " - ", "+ -> -"),
+    (" - ", " + ", "- -> +"),
+    (" * ", " / ", "* -> /"),
+    ("true", "false", "true -> false"),
+    ("false", "true", "false -> true"),
+)
+
+_GO_OP_SWAPS: tuple[tuple[str, str, str], ...] = (
+    (" == ", " != ", "== -> !="),
+    (" != ", " == ", "!= -> =="),
+    (" >= ", " < ", ">= -> <"),
+    (" <= ", " > ", "<= -> >"),
+    (" > ", " <= ", "> -> <="),
+    (" < ", " >= ", "< -> >="),
+    (" && ", " || ", "&& -> ||"),
+    (" || ", " && ", "|| -> &&"),
+    (" + ", " - ", "+ -> -"),
+    (" - ", " + ", "- -> +"),
+    (" * ", " / ", "* -> /"),
     ("true", "false", "true -> false"),
     ("false", "true", "false -> true"),
 )
@@ -369,12 +404,20 @@ _DART_COMPILE_ERROR_RE = re.compile(
     r"The (?:getter|setter|method|operator|argument)|"
     r"Not a constant|Undefined name|Too (?:many|few) positional|Can't assign))",
 )
+_TS_JS_COMPILE_ERROR_RE = re.compile(
+    r"(?:\bTS\d{4}:|SyntaxError:|Transform failed|Failed to parse source for import analysis)",
+)
+_GO_COMPILE_ERROR_RE = re.compile(
+    r"(?:\[build failed\]|invalid operation:|cannot use\b|"
+    r"syntax error:|undefined:|mismatched types)",
+)
 
 
-def _mask_dart_strings_and_comments(line: str) -> str:
-    """Replace characters inside Dart strings and comments with spaces (preserving indices)."""
+def _mask_c_style_strings_and_comments(line: str, *, allow_backtick: bool = False) -> str:
+    """Replace characters inside strings and comments with spaces (preserving indices)."""
     chars = list(line)
     length = len(chars)
+    quotes = {"'", '"', "`"} if allow_backtick else {"'", '"'}
     idx = 0
     while idx < length:
         ch = chars[idx]
@@ -391,7 +434,7 @@ def _mask_dart_strings_and_comments(line: str) -> str:
                     chars[j] = " "
             idx = stop
             continue
-        if ch in {"'", '"'}:
+        if ch in quotes:
             quote = ch
             chars[idx] = " "
             idx += 1
@@ -413,20 +456,32 @@ def _mask_dart_strings_and_comments(line: str) -> str:
     return "".join(chars)
 
 
+def _mask_dart_strings_and_comments(line: str) -> str:
+    """Replace characters inside Dart strings and comments with spaces (preserving indices)."""
+    return _mask_c_style_strings_and_comments(line, allow_backtick=False)
+
+
 def _is_compile_error_output(output: str, language: str) -> bool:
     """Return True when a mutant failed to compile instead of failing test assertions."""
     if language == "dart":
         return bool(_DART_COMPILE_ERROR_RE.search(output))
+    if language in {"typescript", "javascript"}:
+        return bool(_TS_JS_COMPILE_ERROR_RE.search(output))
+    if language == "go":
+        return bool(_GO_COMPILE_ERROR_RE.search(output))
     return False
 
 
-def generate_dart_mutants(
+def _generate_line_mutants(
     source_code: str,
     changed_lines: set[int],
     *,
+    swaps: tuple[tuple[str, str, str], ...],
+    skip_prefixes: tuple[str, ...],
+    allow_backtick: bool = False,
     max_mutants: int = 10,
 ) -> list[tuple[int, str, str]]:
-    """Generate single-site line mutants on ``changed_lines`` of Dart ``source_code``."""
+    """Generate single-site line mutants on ``changed_lines``."""
     lines = source_code.splitlines(keepends=True)
     mutants: list[tuple[int, str, str]] = []
     seen_sources: set[str] = set()
@@ -436,10 +491,10 @@ def generate_dart_mutants(
             continue
         raw = lines[lineno - 1]
         stripped = raw.lstrip()
-        if not stripped or stripped.startswith(("//", "/*", "*", "import ", "export ", "const ")):
+        if not stripped or stripped.startswith(skip_prefixes):
             continue
-        masked = _mask_dart_strings_and_comments(raw)
-        for old, new, desc in _DART_OP_SWAPS:
+        masked = _mask_c_style_strings_and_comments(raw, allow_backtick=allow_backtick)
+        for old, new, desc in swaps:
             if len(mutants) >= max_mutants:
                 break
             if old in {"true", "false"}:
@@ -459,6 +514,57 @@ def generate_dart_mutants(
                 mutants.append((lineno, desc, candidate))
 
     return mutants[:max_mutants]
+
+
+def generate_dart_mutants(
+    source_code: str,
+    changed_lines: set[int],
+    *,
+    max_mutants: int = 10,
+) -> list[tuple[int, str, str]]:
+    """Generate single-site line mutants on ``changed_lines`` of Dart ``source_code``."""
+    return _generate_line_mutants(
+        source_code,
+        changed_lines,
+        swaps=_DART_OP_SWAPS,
+        skip_prefixes=("//", "/*", "*", "import ", "export ", "const "),
+        allow_backtick=False,
+        max_mutants=max_mutants,
+    )
+
+
+def generate_ts_js_mutants(
+    source_code: str,
+    changed_lines: set[int],
+    *,
+    max_mutants: int = 10,
+) -> list[tuple[int, str, str]]:
+    """Generate single-site line mutants on ``changed_lines`` of TypeScript/JS ``source_code``."""
+    return _generate_line_mutants(
+        source_code,
+        changed_lines,
+        swaps=_TS_JS_OP_SWAPS,
+        skip_prefixes=("//", "/*", "*", "import ", "export type ", "interface ", "type "),
+        allow_backtick=True,
+        max_mutants=max_mutants,
+    )
+
+
+def generate_go_mutants(
+    source_code: str,
+    changed_lines: set[int],
+    *,
+    max_mutants: int = 10,
+) -> list[tuple[int, str, str]]:
+    """Generate single-site line mutants on ``changed_lines`` of Go ``source_code``."""
+    return _generate_line_mutants(
+        source_code,
+        changed_lines,
+        swaps=_GO_OP_SWAPS,
+        skip_prefixes=("//", "/*", "*", "package ", "import ", "type ", "const "),
+        allow_backtick=True,
+        max_mutants=max_mutants,
+    )
 
 
 def _clear_bytecode_caches(root: Path) -> None:
@@ -503,6 +609,43 @@ def _mutation_copytree_ignore(src_dir: str, names: list[str]) -> set[str]:
     return ignored
 
 
+def _link_node_modules(repo_root: Path, temp_root: Path) -> Path | None:
+    """Link ``repo_root/node_modules`` into ``temp_root`` without copying dependencies."""
+    src = repo_root / "node_modules"
+    dst = temp_root / "node_modules"
+    if not src.is_dir() or dst.exists():
+        return None
+    try:
+        os.symlink(src, dst, target_is_directory=True)
+        return dst
+    except OSError:
+        if os.name == "nt":
+            res = subprocess.run(
+                ["cmd", "/c", "mklink", "/J", str(dst), str(src)],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                check=False,
+            )
+            if res.returncode == 0 and dst.exists():
+                return dst
+    return None
+
+
+def _unlink_dir_link(link_path: Path | None) -> None:
+    """Remove a directory symlink or Windows junction without touching its target."""
+    if link_path is None:
+        return
+    try:
+        if link_path.is_symlink():
+            link_path.unlink()
+        elif os.name == "nt" and link_path.exists():
+            os.rmdir(link_path)
+    except OSError:
+        pass
+
+
 def run_mutation_testing(
     repo_root: Path,
     source_rel_path: str,
@@ -527,6 +670,10 @@ def run_mutation_testing(
         mutants = generate_python_mutants(original_source, changed_lines, max_mutants=max_mutants)
     elif language == "dart":
         mutants = generate_dart_mutants(original_source, changed_lines, max_mutants=max_mutants)
+    elif language in {"typescript", "javascript"}:
+        mutants = generate_ts_js_mutants(original_source, changed_lines, max_mutants=max_mutants)
+    elif language == "go":
+        mutants = generate_go_mutants(original_source, changed_lines, max_mutants=max_mutants)
     else:
         mutants = []
 
@@ -544,48 +691,58 @@ def run_mutation_testing(
             ignore=_mutation_copytree_ignore,
         )
         temp_source = temp_root / source_rel_path
+        linked_nm = (
+            _link_node_modules(repo_root, temp_root)
+            if language in {"typescript", "javascript"}
+            else None
+        )
 
         try:
-            _clear_bytecode_caches(temp_root)
-            baseline_code, _ = run_tests(temp_root, test_rel_path, cfg)
-        except RunnerError as exc:
-            logger.warning(
-                "Mutation testing not measured for %s: test command could not run (%s).",
-                source_rel_path,
-                exc,
-            )
-            return None
-        if baseline_code != 0:
-            logger.warning(
-                "Mutation testing not measured for %s: baseline test run failed in the isolated "
-                "copy (exit %d); every mutant would be reported as killed.",
-                source_rel_path,
-                baseline_code,
-            )
-            return None
-
-        for lineno, desc, mutated_code in mutants:
-            temp_source.write_text(mutated_code, encoding="utf-8", newline="\n")
-            _clear_bytecode_caches(temp_root)
-            exit_code, test_output = run_tests(temp_root, test_rel_path, cfg)
-            if exit_code == 127:
+            try:
+                _clear_bytecode_caches(temp_root)
+                baseline_code, _ = run_tests(temp_root, test_rel_path, cfg)
+            except RunnerError as exc:
                 logger.warning(
-                    "Mutation testing not measured for %s: test executable not found while "
-                    "running mutants.",
+                    "Mutation testing not measured for %s: test command could not run (%s).",
                     source_rel_path,
+                    exc,
                 )
                 return None
-            if exit_code != 0 and _is_compile_error_output(test_output, language):
-                logger.debug(
-                    "Skipping uncompilable %s mutant for %s:%d (%s).",
-                    language,
+            if baseline_code != 0:
+                logger.warning(
+                    "Mutation testing not measured for %s: baseline test run failed in the "
+                    "isolated copy (exit %d); every mutant would be reported as killed.",
                     source_rel_path,
-                    lineno,
-                    desc,
+                    baseline_code,
                 )
-                continue
-            outcomes.append(MutantOutcome(line=lineno, description=desc, killed=(exit_code != 0)))
-        temp_source.write_text(original_source, encoding="utf-8", newline="\n")
+                return None
+
+            for lineno, desc, mutated_code in mutants:
+                temp_source.write_text(mutated_code, encoding="utf-8", newline="\n")
+                _clear_bytecode_caches(temp_root)
+                exit_code, test_output = run_tests(temp_root, test_rel_path, cfg)
+                if exit_code == 127:
+                    logger.warning(
+                        "Mutation testing not measured for %s: test executable not found while "
+                        "running mutants.",
+                        source_rel_path,
+                    )
+                    return None
+                if exit_code != 0 and _is_compile_error_output(test_output, language):
+                    logger.debug(
+                        "Skipping uncompilable %s mutant for %s:%d (%s).",
+                        language,
+                        source_rel_path,
+                        lineno,
+                        desc,
+                    )
+                    continue
+                outcomes.append(
+                    MutantOutcome(line=lineno, description=desc, killed=(exit_code != 0))
+                )
+            temp_source.write_text(original_source, encoding="utf-8", newline="\n")
+        finally:
+            _unlink_dir_link(linked_nm)
 
     killed = sum(1 for o in outcomes if o.killed)
     total = len(outcomes)
@@ -833,7 +990,7 @@ def evaluate_test_quality(
                 test_env_passthrough=cfg.test_env_passthrough,
             )
 
-        if change.language in {"python", "dart"}:
+        if change.language in {"python", "dart", "typescript", "javascript", "go"}:
             mut = run_mutation_testing(
                 repo_root,
                 change.path,
