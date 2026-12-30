@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.10.0](https://github.com/mehmetakifkucukkaya/diff2test/compare/v0.9.1...v0.10.0) (2026-12-30)
+
+
+### Features
+
+* **config:** add monorepo workspaces support for polyglot repositories ([#98](https://github.com/mehmetakifkucukkaya/diff2test/issues/98)) ([913ce0e](https://github.com/mehmetakifkucukkaya/diff2test/commit/913ce0ed186d6e4a21931338dc8f997a95107752))
+* **context:** add 1-hop local dependency signature summaries ([#92](https://github.com/mehmetakifkucukkaya/diff2test/issues/92)) ([7713568](https://github.com/mehmetakifkucukkaya/diff2test/commit/77135687dd03d6a089e51f1f437e458f9009bc5f))
+* **llm:** add HTTP connection pooling, token usage tracking, and Anthropic prompt caching ([#96](https://github.com/mehmetakifkucukkaya/diff2test/issues/96)) ([32f2596](https://github.com/mehmetakifkucukkaya/diff2test/commit/32f25965eb626d47039edc82f509e2036f37fdab))
+* **pipeline:** add --concurrency option for safe parallel file test generation ([#97](https://github.com/mehmetakifkucukkaya/diff2test/issues/97)) ([d653fea](https://github.com/mehmetakifkucukkaya/diff2test/commit/d653fea5f9451190e71ee0a73e58378b1dfebe60))
+* **quality:** add targeted line mutation testing for TypeScript, JavaScript, and Go ([#94](https://github.com/mehmetakifkucukkaya/diff2test/issues/94)) ([f783e85](https://github.com/mehmetakifkucukkaya/diff2test/commit/f783e85f9c024bd1230cfa97ccd7b80f89762930))
+* **runner:** add structural guards and suspected-bug detection for TS, JS, Dart, and Go ([#93](https://github.com/mehmetakifkucukkaya/diff2test/issues/93)) ([329f901](https://github.com/mehmetakifkucukkaya/diff2test/commit/329f90154e3ef1700246dad84c88c23f6add3ad3))
+
+
+### Performance Improvements
+
+* **quality:** use git worktree for isolated mutation testing with copytree fallback ([#95](https://github.com/mehmetakifkucukkaya/diff2test/issues/95)) ([4cecfc8](https://github.com/mehmetakifkucukkaya/diff2test/commit/4cecfc8665d1bf8b7184dbc12ad6fdfd12491f62))
+
 ## [0.9.1](https://github.com/mehmetakifkucukkaya/diff2test/compare/v0.9.0...v0.9.1) (2026-12-24)
 
 
