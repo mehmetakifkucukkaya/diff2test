@@ -17,6 +17,9 @@ Generate unit tests for the changed source file below.
 {source_code}
 ```
 
+## Local Dependencies (Signature Summaries)
+{dependency_context}
+
 ## Example Tests (Style Reference)
 {example_tests}
 

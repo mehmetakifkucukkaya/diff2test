@@ -2,7 +2,12 @@
 
 from pathlib import Path
 
-from diff2test.context_builder import build_context, build_fix_prompt, build_generation_prompt
+from diff2test.context_builder import (
+    build_context,
+    build_fix_prompt,
+    build_generation_prompt,
+    compute_source_hash,
+)
 from diff2test.models import Attempt, Config, FileChange, Hunk, TestContext
 
 
@@ -133,3 +138,51 @@ def test_build_context_ignores_missing_or_invalid_pubspec(tmp_path: Path) -> Non
     (tmp_path / "pubspec.yaml").write_text(": [invalid yaml", encoding="utf-8")
     ctx_invalid = build_context(tmp_path, change, cfg)
     assert "Import the target file using" not in ctx_invalid.profile_instructions
+
+
+def test_build_context_includes_local_dependencies_without_changing_source_hash(
+    tmp_path: Path,
+) -> None:
+    pkg = tmp_path / "src" / "billing"
+    pkg.mkdir(parents=True)
+    (pkg / "__init__.py").write_text("", encoding="utf-8")
+    (pkg / "models.py").write_text(
+        "class Invoice:\n"
+        "    amount: int\n\n"
+        "    def is_paid(self) -> bool:\n"
+        "        return self.amount == 0\n",
+        encoding="utf-8",
+    )
+    src = pkg / "calc.py"
+    src.write_text(
+        "from .models import Invoice\n\n"
+        "def due(inv: Invoice) -> int:\n"
+        "    return 0 if inv.is_paid() else inv.amount\n",
+        encoding="utf-8",
+    )
+
+    change = FileChange(
+        path="src/billing/calc.py",
+        status="M",
+        language="python",
+        changed_symbols=("due",),
+    )
+    ctx = build_context(tmp_path, change, Config(framework="pytest"))
+    assert len(ctx.dependency_context) == 1
+    assert ctx.dependency_context[0][0] == "src/billing/models.py"
+    assert compute_source_hash(ctx.source_code) == compute_source_hash(
+        src.read_text(encoding="utf-8")
+    )
+
+    gen_user = build_generation_prompt(ctx)[1].content
+    assert "Local Dependencies (Signature Summaries)" in gen_user
+    assert "src/billing/models.py" in gen_user
+    assert "class Invoice:" in gen_user
+    assert "def is_paid(self) -> bool: ..." in gen_user
+
+    fix_user = build_fix_prompt(
+        ctx,
+        Attempt(number=1, test_code="def test_due(): assert False", exit_code=1, output="fail"),
+    )[1].content
+    assert "Local Dependencies (Signature Summaries)" in fix_user
+    assert "src/billing/models.py" in fix_user

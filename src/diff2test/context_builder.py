@@ -7,6 +7,7 @@ from pathlib import Path, PurePosixPath
 
 import yaml
 
+from diff2test.dependencies import collect_dependency_context
 from diff2test.models import (
     JVM_LANGUAGES,
     Attempt,
@@ -554,6 +555,13 @@ def _format_example_tests(example_tests: tuple[tuple[str, str], ...]) -> str:
     return "\n\n".join(blocks)
 
 
+def _format_dependency_context(dependency_context: tuple[tuple[str, str], ...]) -> str:
+    if not dependency_context:
+        return "(none found)"
+    blocks = [f"### `{path}`\n```\n{content.strip()}\n```" for path, content in dependency_context]
+    return "\n\n".join(blocks)
+
+
 _DART_REL_IMPORT_RE = re.compile(r"""^\s*import\s+['"]([^'"]+\.dart)['"]""")
 
 
@@ -626,6 +634,7 @@ def build_context(
         repo_root, change, framework=cfg.framework, profile=active_profile
     ).as_posix()
     source_code = collect_source_context(repo_root, change)
+    dependency_context = collect_dependency_context(repo_root, change)
 
     instructions = active_profile.instructions.strip()
     if change.language == "dart" or active_profile.language == "dart" or cfg.framework == "flutter":
@@ -645,6 +654,7 @@ def build_context(
         example_tests=example_tests,
         target_test_path=target_path,
         profile_instructions=instructions,
+        dependency_context=dependency_context,
     )
 
 
@@ -661,6 +671,7 @@ def build_generation_prompt(ctx: TestContext) -> list[Message]:
         profile_instructions=ctx.profile_instructions or "(none)",
         diff_lines=_format_diff_lines(ctx.source_file),
         source_code=ctx.source_code,
+        dependency_context=_format_dependency_context(ctx.dependency_context),
         example_tests=_format_example_tests(ctx.example_tests),
     )
     return [system_msg, Message(role="user", content=user_content.strip())]
@@ -691,6 +702,7 @@ def build_fix_prompt(
         previous_code=attempt.test_code,
         error_output=_tail_lines(attempt.output, max_output_lines),
         source_code=ctx.source_code,
+        dependency_context=_format_dependency_context(ctx.dependency_context),
     )
     return [system_msg, Message(role="user", content=user_content.strip())]
 
