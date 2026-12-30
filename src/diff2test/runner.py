@@ -21,6 +21,11 @@ from diff2test.context_builder import (
 )
 from diff2test.llm_client import LLMClient, extract_code
 from diff2test.models import Attempt, Config, GenerationResult, SuspectedBug, TestContext
+from diff2test.polyglot_guards import (
+    POLYGLOT_GUARD_LANGUAGES,
+    analyze_polyglot_guards,
+    extract_polyglot_expected_constants,
+)
 from diff2test.profiles import Profile, select_profile
 
 logger = logging.getLogger(__name__)
@@ -514,6 +519,9 @@ def count_assertions(code: str, language: str) -> tuple[int, int]:
     if language == "python":
         tree = ast.parse(code)
         return _count_python_tests_and_assertions(tree)
+    if language in POLYGLOT_GUARD_LANGUAGES:
+        analysis = analyze_polyglot_guards(code, language)
+        return analysis.test_funcs, analysis.live_assertions
 
     fn_re = _LANG_TEST_FUNC_RE.get(language, re.compile(r"\btest\b", re.IGNORECASE))
     assert_re = _LANG_ASSERTION_RE.get(language, re.compile(r"\b(?:assert|expect)\b"))
@@ -546,6 +554,12 @@ def check_guards(
             return [f"python syntax error: {exc.msg}"]
         test_funcs, assertions, strong_assertions, ast_violations = _analyze_python_ast(tree)
         violations.extend(ast_violations)
+    elif language in POLYGLOT_GUARD_LANGUAGES:
+        analysis = analyze_polyglot_guards(code, language)
+        test_funcs = analysis.test_funcs
+        assertions = analysis.live_assertions
+        strong_assertions = analysis.strong_assertions
+        violations.extend(analysis.violations)
     else:
         test_funcs, assertions = count_assertions(code, language)
 
@@ -570,13 +584,19 @@ def check_guards(
             if language == "python":
                 prev_tree = ast.parse(previous)
                 _, prev_assertions, prev_strong, _ = _analyze_python_ast(prev_tree)
+            elif language in POLYGLOT_GUARD_LANGUAGES:
+                prev_analysis = analyze_polyglot_guards(previous, language)
+                prev_assertions = prev_analysis.live_assertions
+                prev_strong = prev_analysis.strong_assertions
             else:
                 _, prev_assertions = count_assertions(previous, language)
         except SyntaxError:
             prev_assertions = 0
         if assertions < prev_assertions:
             violations.append(f"assertion count decreased from {prev_assertions} to {assertions}")
-        elif language == "python" and strong_assertions < prev_strong:
+        elif (
+            language in ({"python"} | POLYGLOT_GUARD_LANGUAGES) and strong_assertions < prev_strong
+        ):
             violations.append(
                 f"strong assertion count decreased from {prev_strong} to {strong_assertions}"
             )
@@ -590,6 +610,8 @@ _DART_MISMATCH_RE = re.compile(
 _DART_TEST_NAME_RE = re.compile(r"^\d+:\d+\s+\+\d+\s+-\d+:\s+(.+?)\s+\[E\]\s*$", re.MULTILINE)
 _PYTEST_ASSERT_EQ_RE = re.compile(r"^E\s+assert\s+([^\n=]+?)\s*==\s*([^\n]+)$", re.MULTILINE)
 _PYTEST_WHERE_RE = re.compile(r"^E\s+\+\s+where\s+[^\n=]+=\s*([^\n]+)$", re.MULTILINE)
+_JS_MISMATCH_RE = re.compile(r"Expected:\s*([^\n]+)\r?\n\s*Received:\s*([^\n]+)")
+_GO_MISMATCH_RE = re.compile(r"\bgot\s+([^\s,;\n]+),?\s+want\s+([^\s,;\n]+)")
 
 
 def _literal_repr(node: ast.expr) -> str | None:
@@ -649,10 +671,14 @@ def detect_expected_value_changes(
     language: str,
 ) -> list[SuspectedBug]:
     """Detect expected literal values that changed across self-healing attempts."""
-    if language != "python":
+    if language == "python":
+        prev_map = _extract_python_expected_constants(previous_code)
+        curr_map = _extract_python_expected_constants(current_code)
+    elif language in POLYGLOT_GUARD_LANGUAGES:
+        prev_map = extract_polyglot_expected_constants(previous_code, language)
+        curr_map = extract_polyglot_expected_constants(current_code, language)
+    else:
         return []
-    prev_map = _extract_python_expected_constants(previous_code)
-    curr_map = _extract_python_expected_constants(current_code)
     bugs: list[SuspectedBug] = []
     for (func_name, expr), old_val in prev_map.items():
         new_val = curr_map.get((func_name, expr))
@@ -669,7 +695,7 @@ def detect_expected_value_changes(
 
 
 def extract_assertion_mismatch(output: str) -> SuspectedBug | None:
-    """Extract an expected-vs-actual mismatch from Dart/Flutter or pytest failure output."""
+    """Extract an expected-vs-actual mismatch from Dart, pytest, Vitest/Jest, or Go output."""
     if not output:
         return None
     dart_match = _DART_MISMATCH_RE.search(output)
@@ -695,6 +721,24 @@ def extract_assertion_mismatch(output: str) -> SuspectedBug | None:
             test_input=test_input,
             expected=expected,
             actual=actual,
+            reason="Test assertion mismatch persisted across retries",
+        )
+
+    js_match = _JS_MISMATCH_RE.search(output)
+    if js_match:
+        return SuspectedBug(
+            test_input="assertion",
+            expected=js_match.group(1).strip(),
+            actual=js_match.group(2).strip(),
+            reason="Test assertion mismatch persisted across retries",
+        )
+
+    go_match = _GO_MISMATCH_RE.search(output)
+    if go_match:
+        return SuspectedBug(
+            test_input="assertion",
+            expected=go_match.group(2).strip(),
+            actual=go_match.group(1).strip(),
             reason="Test assertion mismatch persisted across retries",
         )
     return None
